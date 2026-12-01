@@ -72,7 +72,7 @@ Limits apply to new and changed code. Touching an oversized legacy file means no
 - Must: Add or update tests for every change in behavior. <!-- src: default -->
 - Must: Every bug fix includes a test that fails without the fix. <!-- src: default -->
 - Must: A tool test loads the tool through `shed.registry` (`load_tool`, and `load_tool_module` for its module) and drives `run()` with a stub `ToolContext`. <!-- src: AGENTS.md; code 31/31 tool test files -->
-- Must: Tests run offline: no network, no real home folder, no real credentials, no browser. Replace the tool's seam with `monkeypatch`, use `tmp_path`, and point state at temporary folders with the environment overrides (`SHED_CRON_FILE`, `SHED_STATE_DIR`, `SHED_SKILLS_DIR`, `SHED_BROWSER_DIR`, `CLAUDE_PROJECTS_DIR`). <!-- src: AGENTS.md; code 91 monkeypatch sites -->
+- Must: Tests run offline: no network, no real home folder, no real credentials, no browser. Replace the tool's seam with `monkeypatch`, use `tmp_path`, and point state at temporary folders with the environment overrides (`SHED_CRON_FILE`, `SHED_STATE_DIR`, `SHED_SKILLS_DIR`, `SHED_BROWSER_DIR`, `SHED_LARK_SESSION`, `CLAUDE_PROJECTS_DIR`). <!-- src: AGENTS.md; code 91 monkeypatch sites -->
 - Must: Tests are deterministic. Time comes from the tool's own seam (a `now` argument or a patched `now_manila`), never the real clock. <!-- src: default; code 5 files patch now_manila -->
 - Must: Host tests pass with every optional group folder deleted. <!-- src: AGENTS.md -->
 - Prefer: Assert on returned data and rendered text, not on how a helper parsed or classified something. <!-- src: docs/DESIGN.md section 8 -->
@@ -90,7 +90,7 @@ Expected scale: one developer on one Mac. The dashboard is a localhost viewer, n
 
 ## Security
 
-- Must: No secrets, keys or credentials in code or fixtures. Credentials live in `~/.config/*.env` files read through `shed.lib.env`. The one exception is the SLS sign-in session, which `sls-login` writes owner-only to `~/.config/aliyun-sls-session.json` and `sls-logs` reads. <!-- src: docs/DESIGN.md sections 6 and 16 -->
+- Must: No secrets, keys or credentials in code or fixtures. Credentials live in `~/.config/*.env` files read through `shed.lib.env`. The two exceptions are sign-in sessions, each written owner-only by its sign-in tool: the SLS session in `~/.config/aliyun-sls-session.json` (`sls-login` writes it, `sls-logs` reads it) and the Lark session in `~/.config/lark-session.json` (`lark-login` writes and renews it, and tools that act as the owner read it through `lark-login`'s session module). <!-- src: docs/DESIGN.md sections 6, 16 and 17 -->
 - Must: Never build shell commands, queries or file paths by concatenating untrusted input. `sh()` takes an argument list. <!-- src: default; code 0 uses of shell=True, eval or exec -->
 - Must: Don't log, return or record secrets or tokens. A tool that returns log lines or other free text cuts or withholds lines that carry credentials. <!-- src: code (log-watch redaction, error-trace withheld lines) -->
 - Must: The research tools never sign in on the user's behalf, never store or type a password, and never use a logged-in profile from a scheduled job. <!-- src: AGENTS.md -->

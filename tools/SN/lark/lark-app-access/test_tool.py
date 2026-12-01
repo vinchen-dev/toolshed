@@ -167,6 +167,29 @@ def test_a_link_of_the_wrong_kind_is_refused(
         TOOL.run(TOOL.input(doc="https://x.larksuite.com/wiki/WikiTok1234"), ctx(tmp_path))
 
 
+def test_without_user_only_the_five_app_probes_run_and_no_sign_in_is_touched(
+    env: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def no_user_client(*_: Any) -> Any:
+        raise AssertionError("the owner's client must not be built without --user")
+
+    monkeypatch.setattr(module, "make_user_client", no_user_client)
+    monkeypatch.setenv("SHED_LARK_SESSION", str(tmp_path / "absent-session.json"))
+    install(monkeypatch, FakeClient({APP_INFO: {"data": {"app": {}}}}))
+    report = TOOL.run(TOOL.input(group="Team", private_group="Mine"), ctx(tmp_path))
+    assert [p.capability for p in report.probes] == ["approval", "docx", "drive", "wiki", "bitable"]
+    assert report.app_id == "id"
+    assert "bitable   not-probed     -  no target given" in module.render(report)
+
+
+def test_the_default_env_files_are_the_two_bots_files() -> None:
+    config = Path.home() / ".config"
+    assert (
+        config / "lark.env",
+        config / "lark-personal.env",
+    ) == (approval.ENV_FILE, module._login().ENV_FILE)
+
+
 def test_missing_credentials_fail_cleanly(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(approval, "ENV_FILE", tmp_path / "absent.env")
     monkeypatch.delenv("LARK_APP_ID", raising=False)

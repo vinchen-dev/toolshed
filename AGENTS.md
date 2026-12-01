@@ -55,6 +55,7 @@ Design decisions and their reasons: `docs/DESIGN.md`. Usage and conventions: `RE
 - Judgment about when to run which tool and how to report lives in `skills/<group>/<name>/SKILL.md`; read the matching one before using a tool it covers (`shed skills` lists them). Claude Code loads them automatically once linked; other agents read the file.
 - The research tools (`product-search`, `social-search`, `browser-fetch`) are anonymous by default. Platforms that need a login are skipped unless the run has `--use-login`; never add that flag to a scheduled job, never try to sign in on the user's behalf, and when a note says "no saved session" tell the user to run `shed browser-fetch --login <site>` themselves.
 - The SLS tools (`sls-logs`, `error-trace`, `deployed-version`, `bdo-incidents`) need the session `shed sls-login` saves. When one says the SLS sign-in is missing or expired, ask the user to run `shed sls-login` (it opens a browser window where they sign in), then rerun; never add `sls-login` to a scheduled job.
+- The tools that read Lark as the owner (`lark-app-access --user` so far) need the session `shed lark-login` saves. When one says there is no Lark sign-in yet or that the Lark sign-in ended, ask the user to run `shed lark-login` (it opens their own browser, where they approve the sign-in), then rerun; never add `lark-login` to a scheduled job and never try to complete the sign-in on the user's behalf.
 - Before pulling live data for a topic a cron job already covers, read `shed runs <job> --last` (or the `job-result` MCP tool).
 
 ## Protected paths

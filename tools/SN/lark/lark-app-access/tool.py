@@ -4,6 +4,9 @@ Fetches a tenant token, reads the app's own name and status, then makes one chea
 that was given a target (an approval code, a docx, a Drive folder, a wiki page, a Base) and classifies
 each answer as ok, scope-missing or error. Nothing is written. Lark has no account-free endpoint that
 lists granted scopes, so probing is how a missing scope shows up before a real tool fails on it.
+
+With --user it runs as the personal bot in ~/.config/lark-personal.env and adds six probes for the Lark
+message tools (user_probes.py): five reads as the signed-in owner and one image download as that bot.
 """
 
 from __future__ import annotations
@@ -46,7 +49,20 @@ class Input(BaseModel):
     env_file: str | None = Field(
         None,
         description="Env file holding LARK_APP_ID and LARK_APP_SECRET, for example another project's .env "
-        "(default ~/.config/lark.env)",
+        "(default ~/.config/lark.env, or ~/.config/lark-personal.env with --user)",
+    )
+    user: bool = Field(
+        False,
+        description="Also probe what the owner's Lark sign-in can read (run `shed lark-login` first), "
+        "through the personal bot",
+    )
+    group: str | None = Field(
+        None,
+        description="With --user: the group to read, by name or chat id (default: the most recently active)",
+    )
+    private_group: str | None = Field(
+        None,
+        description="With --user: the private group, by name or chat id, whose latest image is downloaded",
     )
 
 
@@ -78,6 +94,19 @@ def _client_module() -> Any:
 
 def make_client(app_id: str, app_secret: str) -> Any:
     return _approval().make_client(app_id, app_secret)
+
+
+def _login() -> Any:
+    """The lark-login tool module: the personal bot's env file and its credential reader."""
+    return load_tool_module("lark-login")
+
+
+def _session() -> Any:
+    return importlib.import_module(f"{_login().__package__}.session")
+
+
+def make_user_client(app_id: str, app_secret: str) -> Any:
+    return _session().user_client(app_id, app_secret)
 
 
 def classify(error: Exception) -> tuple[Status, str]:
@@ -155,12 +184,47 @@ def _summary(token_ok: bool, probes: list[Probe]) -> str:
     )
 
 
+def _credentials(params: Input, ctx: ToolContext) -> dict[str, str]:
+    """The app's id and secret; with --user the personal bot's, read from its file and nowhere else."""
+    given = ctx.cwd / Path(params.env_file).expanduser() if params.env_file else None
+    if params.user:
+        return _login().credentials(given or _login().ENV_FILE)
+    return require_env("LARK_APP_ID", "LARK_APP_SECRET", env_file=given or _approval().ENV_FILE)
+
+
+def _user_probes(params: Input, bot: Any, creds: dict[str, str], owner: Any) -> list[Probe]:
+    from . import user_probes
+
+    user = make_user_client(creds["LARK_APP_ID"], creds["LARK_APP_SECRET"])
+    try:
+        return user_probes.run(
+            user, bot, _client_module().LarkError, owner, params.group, params.private_group
+        )
+    finally:
+        close = getattr(user, "close", None)
+        if callable(close):
+            close()
+
+
+def _unprobed(targets: dict[str, str | None], why: str, user: bool) -> list[Probe]:
+    """Every probe as not-probed, for an app whose tenant token was refused."""
+    from . import user_probes
+
+    probes = [
+        Probe(capability=c, target=targets[c], status="not-probed", scope_hint=SCOPE_HINTS[c], detail=why)
+        for c in CAPABILITIES
+    ]
+    return probes + (user_probes.unprobed(why) if user else [])
+
+
 def run(params: Input, ctx: ToolContext) -> Report:
-    env_file = ctx.cwd / Path(params.env_file).expanduser() if params.env_file else _approval().ENV_FILE
-    creds = require_env("LARK_APP_ID", "LARK_APP_SECRET", env_file=env_file)
+    creds = _credentials(params, ctx)
+    owner = _session().require() if params.user else None
     app_id = creds["LARK_APP_ID"]
+    # With --user the default comes from the personal bot's file: os.environ may hold another app's code.
+    env_approval = creds.get("LARK_APPROVAL_CODE") if params.user else os.environ.get("LARK_APPROVAL_CODE")
     targets = {
-        "approval": params.approval or os.environ.get("LARK_APPROVAL_CODE") or None,
+        "approval": params.approval or env_approval or None,
         "docx": params.doc,
         "drive": params.folder,
         "wiki": params.wiki,
@@ -172,16 +236,7 @@ def run(params: Input, ctx: ToolContext) -> Report:
             client.access_token()
         except _client_module().LarkError as exc:
             ctx.log(f"# tenant token failed: {exc}")
-            probes = [
-                Probe(
-                    capability=c,
-                    target=targets[c],
-                    status="not-probed",
-                    scope_hint=SCOPE_HINTS[c],
-                    detail=str(exc),
-                )
-                for c in CAPABILITIES
-            ]
+            probes = _unprobed(targets, str(exc), params.user)
             return Report(
                 app_id=app_id,
                 app_name=None,
@@ -192,6 +247,8 @@ def run(params: Input, ctx: ToolContext) -> Report:
             )
         name, status = app_info(client, app_id)
         probes = [probe(client, capability, targets[capability]) for capability in CAPABILITIES]
+        if owner is not None:
+            probes += _user_probes(params, client, creds, owner)
     finally:
         close = getattr(client, "close", None)
         if callable(close):
@@ -207,8 +264,9 @@ def render(report: Report) -> str:
     name = f' "{report.app_name}"' if report.app_name else ""
     status = f" ({report.app_status})" if report.app_status else ""
     lines = [f"app {report.app_id}{name}{status}: token {'ok' if report.token_ok else 'FAILED'}"]
+    width = max(9, *(len(p.capability) for p in report.probes))
     for p in report.probes:
-        line = f"{p.capability:<9} {p.status:<14} {p.target or '-'}"
+        line = f"{p.capability:<{width}} {p.status:<14} {p.target or '-'}"
         if p.status == "scope-missing":
             line += f"  needs {p.scope_hint}? {p.detail}"
         elif p.detail:
@@ -224,7 +282,9 @@ TOOL = Tool(
         "Check what the Lark app can reach: tenant token, app name and status, and one read probe per "
         "capability given a target (approval code, docx, Drive folder, wiki page, Base), each classified as "
         "ok, scope-missing or error. Use it before a Lark tool fails with a permission error, or after "
-        "adding scopes to the app. Read-only."
+        "adding scopes to the app. With --user it also probes what the owner's Lark sign-in can read "
+        "(groups, messages, a thread, mentions, reactions) and one image download as the personal bot. "
+        "Read-only."
     ),
     input=Input,
     run=run,
@@ -233,6 +293,7 @@ TOOL = Tool(
         "shed lark-app-access",
         "shed lark-app-access --doc https://example.larksuite.com/docx/Abc123DefGhi --bitable BasTok12345",
         "shed lark-app-access --folder FldTok12345 --env-file ~/work/finance-ai/.env --json",
+        'shed lark-app-access --user --group "Team Alpha" --private-group "Me and my bot"',
     ),
-    version="0.1.0",
+    version="0.2.0",
 )

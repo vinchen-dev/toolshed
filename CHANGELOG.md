@@ -6,6 +6,21 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-01
+
+### Added
+- `lark-login` (SN/lark): sign in to Lark as yourself, in your own browser, so tools can read what you can read.
+  The session is saved owner-only in `~/.config/lark-session.json` and renews itself; `--status` shows who is
+  signed in and until when. It signs in through a personal bot whose app id and secret are in
+  `~/.config/lark-personal.env`, read from that file only and never through the process environment.
+
+### Changed
+- `lark-app-access` 0.2.0: new `--user`, `--group` and `--private-group`. With `--user` it runs as the personal
+  bot and adds six probes for the Lark message tools: list your groups, read one, search your mentions, read a
+  message's reactions and open a thread as you, then download one image from your private group as the
+  personal bot.
+  Without `--user` nothing changes.
+
 ## [0.9.0] - 2026-11-25
 
 ### Added
@@ -205,7 +220,9 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 | api-call, git-context, log-watch, sls-logs, sls-csv, lark-approval, lark-attachments, lark-doc, lark-files | 0.1.0 | first version |
 | bdo-incidents | 0.2.0 | session state in the result |
 | browser-fetch, product-search, social-search | 0.1.0 | first version |
-| lark-bitable, lark-app-access, mongo-query, mongo-index-diff, redis-get, session-stats, transcript-digest, graph-query, vault-recall, deployed-version, branch-diff, version-stamp, npm-deps-check, meegle-search, meegle-item | 0.1.0 | first version |
+| lark-bitable, mongo-query, mongo-index-diff, redis-get, session-stats, transcript-digest, graph-query, vault-recall, deployed-version, branch-diff, version-stamp, npm-deps-check, meegle-search, meegle-item | 0.1.0 | first version |
 | error-trace | 0.1.0 | first version |
 | agent-watch | 0.2.0 | `started` on each session (0.1.0 was the first version) |
 | sls-login | 0.1.0 | first version |
+| lark-app-access | 0.2.0 | `--user`, `--group` and `--private-group` (0.1.0 was the first version) |
+| lark-login | 0.1.0 | first version |

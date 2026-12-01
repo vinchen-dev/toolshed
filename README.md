@@ -30,7 +30,7 @@ Without the global install, run `uv run shed <args>` from this folder.
 
 ### Credentials
 
-Tools that talk to external services read their secrets from the environment first, then from a `chmod 600` file under `~/.config/`. The shed writes none of those values; the one credential it saves is the SLS sign-in session (see [SLS sign-in](#sls-sign-in)).
+Tools that talk to external services read their secrets from the environment first, then from a `chmod 600` file under `~/.config/`. The shed writes none of those values; the only credentials it saves are two sign-in sessions, for SLS and for Lark (see [SLS sign-in](#sls-sign-in) and [Lark sign-in](#lark-sign-in)).
 
 | Tool | File | Keys |
 |---|---|---|
@@ -40,7 +40,8 @@ Tools that talk to external services read their secrets from the environment fir
 | `lark-doc` | `~/.config/lark.env` | `LARK_APP_ID`, `LARK_APP_SECRET` (app scopes docx, doc and wiki read) |
 | `lark-files` | `~/.config/lark.env` | `LARK_APP_ID`, `LARK_APP_SECRET` (app scopes drive and wiki read) |
 | `lark-bitable` | `~/.config/lark.env` | `LARK_APP_ID`, `LARK_APP_SECRET` (app scope bitable read; bitable write only for `--create`/`--update`) |
-| `lark-app-access` | `~/.config/lark.env` | `LARK_APP_ID`, `LARK_APP_SECRET`, optional `LARK_APPROVAL_CODE` (probes only what it is given a target for) |
+| `lark-app-access` | `~/.config/lark.env` | `LARK_APP_ID`, `LARK_APP_SECRET`, optional `LARK_APPROVAL_CODE` (probes only what it is given a target for). With `--user` it uses the personal bot's file and the saved Lark sign-in instead (next row) |
+| `lark-login`, `lark-app-access --user` | `~/.config/lark-personal.env` for your personal bot; the session `shed lark-login` saves in `~/.config/lark-session.json` | `LARK_APP_ID`, `LARK_APP_SECRET` of the personal bot, read from this file only and never from the environment. See [Lark sign-in](#lark-sign-in) |
 | `meegle-search`, `meegle-item` | `~/.config/meegle.env` | `MEEGLE_PLUGIN_ID`, `MEEGLE_PLUGIN_SECRET`, `MEEGLE_USER_KEY` (your user_key); optional `MEEGLE_DOMAIN` (default `project.larksuite.com`) and `MEEGLE_TOKEN_TYPE` (1 = virtual token while the plug-in is unpublished); see [Meegle setup](#meegle-setup). Read-only; needs the plug-in's space, work item, comment and user read permissions |
 
 | `mongo-query`, `mongo-index-diff` | `~/.config/mongo.toml` | one `[profile]` table per database: `url = "mongodb://..."`, optional `db`; or `--env-file <repo/.env>` with `--url-var` (default `MONGODB_URI`). Read-only: the tools only see a view of the driver that refuses writes |
@@ -61,6 +62,27 @@ Alibaba Cloud access goes through the company single sign-on, so the SLS tools u
 The credentials last as long as the sign-in allows, 60 minutes when it does not say; `--minutes` asks for another length, up to the role's own limit. `--role` picks a role when the sign-in offers several. The renewal opens the Alibaba Cloud app's own sign-on page in a windowless browser, using the cookies the sign-in left in `~/.config/shed/browser/sls-login/state.json` (owner-only; the single sign-on session is among them). A renewal that fails is not tried again for ten minutes. `sls-login` itself needs a person at the screen, so it is never scheduled; a scheduled job such as `bdo-session` renews like any other run and fails with the "sign-in expired" message only once the single sign-on session has ended. Console CSV exports through `sls-csv` need no sign-in.
 
 The AccessKey route is kept but switched off. `SLS_AUTH=key` in `~/.config/aliyun-sls.env`, with `ALIBABA_CLOUD_ACCESS_KEY_ID` and `ALIBABA_CLOUD_ACCESS_KEY_SECRET`, turns it back on.
+
+### Lark sign-in
+
+The other Lark tools act as a bot, and a bot sees only the chats it was added to. Reading the groups you are in needs you to sign in. `shed lark-login` does that through a personal bot of your own, so the app that holds the message permissions is used for nothing else.
+
+One-time setup in the [Lark developer console](https://open.larksuite.com/app), on your personal bot:
+
+1. Turn on the bot capability.
+2. Under Security Settings, add the redirect URL `http://localhost:8766/callback`, and turn on the switch that allows refreshing the user token if the console shows one.
+3. Under Permissions & Scopes, enable `offline_access`, `im:chat:read`, `im:message:readonly`, `im:message.group_msg:get_as_user`, `im:message.reactions:read` and `search:message`, then publish a version. The names come from Lark's documentation; the probe in step 2 below shows which ones your tenant really grants.
+4. Create a group with only yourself and the personal bot in it, and forward one screenshot there.
+5. Write `~/.config/lark-personal.env` (chmod 600) with the personal bot's `LARK_APP_ID` and `LARK_APP_SECRET`.
+
+Then:
+
+1. Run `shed lark-login`. Your own browser opens Lark's sign-in page; approve it, and the tab says you can close it. `shed lark-login --status` shows who is signed in and until when, without calling Lark.
+2. Run `shed lark-app-access --user --group "<a group with a thread>" --private-group "<the group from step 4>"` to see what the sign-in can read and whether the personal bot can download the screenshot. The probe finds the screenshot as you and downloads it as the personal bot; if your listing is refused, the personal bot lists the group itself.
+
+The session is saved owner-only in `~/.config/lark-session.json`. By Lark's documentation the access token lasts about two hours and the refresh token about a week; a tool that finds the access token expired renews both by itself, so the sign-in lasts as long as something uses it at least once a week, up to a year. When a tool says "Lark sign-in ended", run `shed lark-login` again. When it says it cannot reach Lark to renew the sign-in, the saved sign-in is kept and the next run tries again. `lark-login` needs a person at the browser, so it is never scheduled.
+
+If Lark's page shows error 20029, the redirect URL is not registered on this bot. Error 20027 means a permission in the list is not enabled on it: enable it, or sign in with a shorter list (`--scopes`, repeated once per permission). `SHED_LARK_LOGIN_PORT` moves the listener to another port; register that address as well.
 
 ## Using the shed
 
@@ -133,11 +155,11 @@ Current groups:
 | `core/database` | mongo-query, mongo-index-diff, redis-get | any machine with a database profile in `~/.config/mongo.toml` or `~/.config/redis.toml` |
 | `agent` | session-stats, transcript-digest, graph-query, vault-recall | any machine with Claude Code transcripts, a graphify graph or the Obsidian vault |
 | `SN` | sls-login, sls-logs, sls-csv, deployed-version, error-trace, meegle-search, meegle-item | the work machine; `sls-login` needs Playwright's Chromium |
-| `SN/lark` | lark-approval, lark-attachments, lark-doc, lark-files, lark-bitable, lark-app-access | the work machine (also finance-ai, through `--env-file`) |
+| `SN/lark` | lark-approval, lark-attachments, lark-doc, lark-files, lark-bitable, lark-app-access, lark-login | the work machine (also finance-ai, through `--env-file`) |
 | `SN/autorunner` | bdo-incidents (+ `jobs` for its scheduled runs) | the work machine |
 | `research` | product-search, social-search, browser-fetch | any machine that wants marketplace and social research; needs Playwright's Chromium |
 
-Credentials are per machine as well and never in the repo: `~/.config/lark.env`, `~/.config/aliyun-sls.env`, `~/.config/api-call.toml`. `SHED_SKILLS_DIR` points the skills commands at another folder (the tests use it).
+Credentials are per machine as well and never in the repo: `~/.config/lark.env`, `~/.config/lark-personal.env`, `~/.config/aliyun-sls.env`, `~/.config/api-call.toml`. `SHED_SKILLS_DIR` points the skills commands at another folder (the tests use it).
 
 ### Meegle setup
 
