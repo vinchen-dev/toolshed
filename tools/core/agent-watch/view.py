@@ -1,6 +1,6 @@
-"""Dashboard page for jobs that run agent-watch: every session as a block with what it started under it,
-the ones that need attention first, then the state changes across the kept runs and the sessions that ended.
-Built from stored runs only; it never scans."""
+"""Dashboard page for jobs that run agent-watch: every active session and the idle ones used most recently,
+each as a block with what it started under it and the ones that need attention first, then the newest state
+changes and the sessions that ended. Built from stored runs only; it never scans."""
 
 from __future__ import annotations
 
@@ -41,7 +41,10 @@ COLUMNS = (
     "Quiet",
     "In this state",
 )
-MAX_CHANGES = 200
+MAX_CHANGES = 10
+RECENT_IDLE = 5
+# A subagent in any of these states is listed under its session; one whose job is done is not.
+_UNFINISHED = frozenset(states.ORDER) - {"done"}
 _PILL = {"stalled": "fail", "needs-input": "fail", "gone": "fail", "failed": "fail", "working": "running"}
 _PILL |= {"serving": "ok", "done": "ok", "idle": "off", "ended": "off"}
 
@@ -112,6 +115,11 @@ def _marks(result: Any, owner: str = "") -> Iterator[tuple[str, str, str, str]]:
         yield from _marks(session.get("children") or [], name)
 
 
+def _query(base: Mapping[str, str], state: str) -> str:
+    """The escaped query string that shows ``state`` and keeps the other filters."""
+    return esc("&".join(f"{k}={v}" for k, v in {**base, "state": state}.items() if v))
+
+
 def _links(current: str, base: Mapping[str, str]) -> str:
     """The segmented control that picks which sessions to show; the current choice is the pressed one."""
     out = []
@@ -119,8 +127,7 @@ def _links(current: str, base: Mapping[str, str]) -> str:
         if value == current:
             out.append(f"<b>{esc(value)}</b>")
         else:
-            query = "&".join(f"{k}={v}" for k, v in {**base, "state": value}.items() if v)
-            out.append(f'<a href="?{esc(query)}">{esc(value)}</a>')
+            out.append(f'<a href="?{_query(base, value)}">{esc(value)}</a>')
     return f'<span class="seg">{"".join(out)}</span>'
 
 
@@ -193,6 +200,24 @@ def _cells(row: Row, what: str, held: str, now: datetime) -> str:
 def _needs(session: SessionItem) -> bool:
     """Whether the session, or anything under it, needs attention."""
     return any(row.item.state in states.ATTENTION for row in _rows(session))
+
+
+def _hide_done(session: SessionItem) -> None:
+    """Take subagents whose job is done out of the session's tree; one with work still under it stays."""
+    session.subagents = [agent for agent in session.subagents if keep_states(agent, _UNFINISHED)]
+    for child in session.children:
+        _hide_done(child)
+
+
+def _recent(sessions: Sequence[SessionItem]) -> tuple[list[SessionItem], int]:
+    """Every active session and the idle ones used most recently, in the order given; and the idle count.
+
+    A session is active when it is not idle or something under it needs attention.
+    """
+    idle = [session for session in sessions if session.state == "idle" and not _needs(session)]
+    idle.sort(key=lambda session: (session.quiet_s is None, session.quiet_s or 0, session.name))
+    hidden = {session.id for session in idle[RECENT_IDLE:]}
+    return [session for session in sessions if session.id not in hidden], len(idle)
 
 
 def _block(session: SessionItem, history: Sequence[tuple[datetime, dict[str, str]]], now: datetime) -> str:
@@ -342,6 +367,8 @@ def view(job: str, runs: Sequence[RunRecord], now: datetime, query: Mapping[str,
     parts.append(f'<div class="meta">{counted}</div>')
     history, labels = _history(runs)
     live = [session.model_copy(deep=True) for session in report.sessions if session.state != "ended"]
+    for session in live:
+        _hide_done(session)
     if project:
         live = [session for session in live if session.project.rstrip("/").rsplit("/", 1)[-1] == project]
     if show == "attention":
@@ -353,7 +380,13 @@ def view(job: str, runs: Sequence[RunRecord], now: datetime, query: Mapping[str,
     first = "needs attention and comes first" if flagged == 1 else "need attention and come first"
     note = f"{flagged} {first}" if flagged else "nothing needs attention"
     parts.append(f'<h2 class="section">Sessions <small>{len(live)} live, {note}</small></h2>')
-    parts.append(_blocks(live, history, now))
+    shown, idle = _recent(live) if show == "all" else (live, 0)
+    parts.append(_blocks(shown, history, now))
+    if len(shown) < len(live):
+        parts.append(
+            f'<p class="muted">Showing the {RECENT_IDLE} most recent of {idle} idle sessions. '
+            f'<a href="?{_query({"project": project}, "idle")}">Show all idle</a></p>'
+        )
 
     oldest = runs[-1].started
     kept = f"{len(runs)} runs kept, back to {_clock(oldest, now)}"

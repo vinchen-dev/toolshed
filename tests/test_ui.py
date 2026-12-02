@@ -17,6 +17,7 @@ import pytest
 from shed.cron import RunRecord
 from shed.scaffold import scaffold_tool
 from shed.ui import (
+    Coalescer,
     UIServer,
     ago,
     fmt_scalar,
@@ -664,3 +665,146 @@ def test_a_page_is_not_refreshed_while_a_field_on_it_is_being_typed_in(server: U
     assert again != -1
     assert again < script.index("stamp = d.getElementById('main')")
     assert again < script.index("document.getElementById('main').innerHTML =")
+
+
+# --- agent-event hooks ---------------------------------------------------------------------------
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+
+def coalescer(
+    clock: FakeClock, *, settle: float = 2.0, min_gap: float = 10.0
+) -> tuple[Coalescer, list[str], list[list[Any]]]:
+    """A Coalescer whose clock and timer the test drives: it, the runs it makes, and its pending timers."""
+    runs: list[str] = []
+    timers: list[list[Any]] = []
+    coal = Coalescer(
+        runs.append,
+        settle=settle,
+        min_gap=min_gap,
+        clock=lambda: clock.now,
+        schedule=lambda delay, fire: timers.append([delay, fire]),
+    )
+    return coal, runs, timers
+
+
+def fire(clock: FakeClock, timers: list[list[Any]]) -> None:
+    """Advance the clock by the head timer's delay and fire it, as the real timer thread would."""
+    delay, run = timers.pop(0)
+    clock.now += delay
+    run()
+
+
+def test_a_burst_of_events_settles_into_one_run() -> None:
+    clock = FakeClock()
+    coal, runs, timers = coalescer(clock)
+    coal.event("a")
+    coal.event("a")
+    coal.event("a")
+    assert len(timers) == 1 and timers[0][0] == 2.0  # one run, scheduled at the settle delay
+    fire(clock, timers)
+    assert runs == ["a"] and timers == []
+
+
+def test_runs_start_no_closer_than_the_minimum_gap() -> None:
+    clock = FakeClock()
+    coal, runs, timers = coalescer(clock)
+    coal.event("a")
+    fire(clock, timers)  # first run, at the settle delay
+    coal.event("a")  # a moment later
+    assert len(timers) == 1 and timers[0][0] == 10.0  # the next run is a full gap after the last one started
+    fire(clock, timers)
+    assert runs == ["a", "a"]
+
+
+def test_an_event_while_a_run_is_pending_is_absorbed_and_one_more_follows() -> None:
+    clock = FakeClock()
+    coal, runs, timers = coalescer(clock)
+    coal.event("a")
+    fire(clock, timers)  # run 1
+    coal.event("a")  # during the gap: schedules run 2
+    coal.event("a")  # while run 2 is pending: absorbed, no extra timer
+    assert len(timers) == 1
+    fire(clock, timers)
+    assert runs == ["a", "a"]  # exactly one more
+    assert timers == []
+
+
+def test_each_job_is_coalesced_on_its_own() -> None:
+    clock = FakeClock()
+    coal, runs, timers = coalescer(clock)
+    coal.event("a")
+    coal.event("b")
+    assert len(timers) == 2  # one per job, independent
+    fire(clock, timers)
+    fire(clock, timers)
+    assert sorted(runs) == ["a", "b"]
+
+
+def events_cron(tmp_path: Path, tools: Path) -> Path:
+    """A cron file with two enabled jobs on the echo tool and one disabled, for the routing test."""
+    cron = tmp_path / "cron.toml"
+    cron.write_text(
+        '[jobs.a]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "a" }\n'
+        '[jobs.b]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "b" }\n'
+        '[jobs.c]\ntool = "echo-x"\nevery = "1h"\nenabled = false\nargs = { text = "c" }\n'
+    )
+    return cron
+
+
+def test_on_event_schedules_only_the_enabled_jobs_that_run_the_tool(tmp_path: Path) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    scaffold_tool("echo-x", tools_dir=tools)
+    srv = UIServer(
+        ("127.0.0.1", 0),
+        cron_file=events_cron(tmp_path, tools),
+        state_dir=tmp_path / "state",
+        tools_dir=tools,
+    )
+    try:
+        scheduled: list[str] = []
+        srv.events.event = lambda name: scheduled.append(name)  # type: ignore[method-assign]
+        srv.on_event("echo-x")
+        assert sorted(scheduled) == ["a", "b"]  # both enabled jobs; the disabled one is skipped
+        scheduled.clear()
+        srv.on_event("not-a-tool")
+        assert scheduled == []  # a tool no job runs schedules nothing
+    finally:
+        srv.server_close()
+
+
+def post(url: str, body: bytes = b"") -> int:
+    req = urllib.request.Request(url, data=body, method="POST")
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        return resp.status
+
+
+def test_an_agent_event_is_answered_at_once_and_triggers_a_snapshot(tmp_path: Path) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    scaffold_tool("echo-x", tools_dir=tools)
+    cron = tmp_path / "cron.toml"
+    cron.write_text('[jobs.echo]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "hi" }\n')
+    srv = UIServer(
+        ("127.0.0.1", 0),
+        cron_file=cron,
+        state_dir=tmp_path / "state",
+        tools_dir=tools,
+        event_settle=0,
+        event_min_gap=0,
+    )
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert post(f"{srv.url()}/events/echo-x", body=b'{"prompt": "a-secret-prompt"}') == 204
+        wait_for(lambda: srv.store.latest("echo") is not None)
+        assert post(f"{srv.url()}/events/ghost") == 204  # a tool with no job is still answered
+    finally:
+        srv.stop()
+    # nothing from the posted body was written to any run record or state file
+    for file in (tmp_path / "state").rglob("*"):
+        if file.is_file():
+            assert "a-secret-prompt" not in file.read_text(encoding="utf-8", errors="ignore")

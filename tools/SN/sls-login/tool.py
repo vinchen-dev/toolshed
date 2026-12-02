@@ -4,7 +4,8 @@ A browser window opens on the sign-in page (SLS_LOGIN_URL in ~/.config/aliyun-sl
 person signs in there. The SAML response that sign-in posts to Alibaba Cloud is exchanged for temporary
 credentials (STS AssumeRoleWithSAML, an anonymous call), which sls-logs and the tools built on it use until
 they expire. `renew()` then repeats the exchange with no window, for as long as the single sign-on's own
-session lasts.
+session lasts; when the portal login behind it has lapsed, a brief visible window revives that login with no
+typing (the enterprise sign-in that revives it is refused in a windowless browser).
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ RETRY = "run `shed sls-login` again"
 STATE_FILE = "state.json"  # the browser's cookies, the single sign-on session among them
 RENEWAL_FILE = "renewal.json"  # where and as which role a renewal signs in, and when it may try again
 RENEW_TIMEOUT_S = 40
+REVIVE_TIMEOUT_S = 90  # the visible revival redirects through the enterprise sign-in, which takes longer
 RENEW_RETRY_S = (
     600  # a failed renewal is not repeated sooner, so a dead session costs one try per ten minutes
 )
@@ -190,8 +192,8 @@ def _remembered_address(folder: Path) -> str:
         return ""
 
 
-def _finish(captured: Capture, role: str | None, minutes: int | None, folder: Path) -> LoginResult:
-    """Exchange a captured SAML response for credentials, save them, and note how to renew them."""
+def _exchange(captured: Capture, role: str | None, minutes: int | None) -> tuple[str, int]:
+    """Exchange a captured SAML response for credentials and save the SLS session; return role, expiry."""
     sls = load_tool_module("sls-logs")
     roles, allowed = read_assertion(captured.saml_response)
     role_arn, provider_arn = choose_role(roles, role)
@@ -203,13 +205,19 @@ def _finish(captured: Capture, role: str | None, minutes: int | None, folder: Pa
     except (KeyError, ValueError, TypeError) as exc:
         raise ToolError(f"Alibaba Cloud answered the sign-in without usable credentials; {RETRY}") from exc
     sls.save_session(creds, expires)
+    return role_name(role_arn), expires
+
+
+def _finish(captured: Capture, role: str | None, minutes: int | None, folder: Path) -> LoginResult:
+    """A person's sign-in: exchange it, then remember the page it was posted from so a renewal reopens it."""
+    name, expires = _exchange(captured, role, minutes)
     renews = captured.posted_from.startswith("https://")
     if renews:
         _write_renewal(
             folder,
             {
                 "address": captured.posted_from,
-                "role": role_name(role_arn),
+                "role": name,
                 "user_agent": captured.user_agent,
                 "retry_after": 0,
             },
@@ -217,17 +225,32 @@ def _finish(captured: Capture, role: str | None, minutes: int | None, folder: Pa
     else:
         (folder / RENEWAL_FILE).unlink(missing_ok=True)
     return LoginResult(
-        role=role_name(role_arn),
-        expires=format_manila(expires),
-        minutes=int((expires - now()) // 60),
-        renews=renews,
+        role=name, expires=format_manila(expires), minutes=int((expires - now()) // 60), renews=renews
     )
 
 
-def renew() -> None:
-    """Sign in again with nobody at the screen, from the single sign-on session the last sign-in left.
+def _capture_renewal(record: dict[str, Any], folder: Path) -> Capture | None:
+    """Renew with no window; when the portal login has lapsed, a brief visible window revives it, no typing.
 
-    Raises ToolError saying why when it cannot. A failed try is not repeated for RENEW_RETRY_S seconds."""
+    The windowless attempt is sent to the login page once the portal session is gone. Opening the same Log On
+    page in a visible window lets the enterprise sign-in behind it revive the session on its own, which a
+    headless browser is refused. The visible window closes itself; it needs a person only if that sign-in has
+    also lapsed."""
+    state = folder / STATE_FILE
+    windowless = browser.capture(
+        record["address"], state, RENEW_TIMEOUT_S, headed=False, user_agent=record.get("user_agent")
+    )
+    if windowless is not None:
+        return windowless
+    return browser.capture(record["address"], state, REVIVE_TIMEOUT_S, headed=True)
+
+
+def renew() -> None:
+    """Sign in again from the single sign-on session the last sign-in left, no typing while it lasts.
+
+    Raises ToolError saying why when it cannot. A failed try is not repeated for RENEW_RETRY_S seconds.
+    The renewal reopens the page the sign-in was posted from; it never adopts a transient address, so the
+    known-good Log On link is kept whether the windowless path or the revival produced the response."""
     sls = load_tool_module("sls-logs")
     folder = state_folder()
     with open(folder / "renewal.lock", "w", encoding="utf-8") as lock:
@@ -242,19 +265,15 @@ def renew() -> None:
             again = format_manila(record["retry_after"])[11:16]
             raise ToolError(f"the last try failed, and the next one is not before {again}")
         try:
-            captured = browser.capture(
-                record["address"],
-                folder / STATE_FILE,
-                RENEW_TIMEOUT_S,
-                headed=False,
-                user_agent=record.get("user_agent"),
-            )
+            captured = _capture_renewal(record, folder)
             if captured is None:
                 raise ToolError("the single sign-on asked for a person to sign in")
-            _finish(captured, record.get("role"), None, folder)
+            _exchange(captured, record.get("role"), None)
         except ToolError:
             _write_renewal(folder, {**record, "retry_after": now() + RENEW_RETRY_S})
             raise
+        if record.get("retry_after"):  # a pending back-off cleared now that a renewal has worked again
+            _write_renewal(folder, {**record, "retry_after": 0})
 
 
 def run(params: Input, ctx: ToolContext) -> LoginResult:
@@ -288,8 +307,9 @@ def run(params: Input, ctx: ToolContext) -> LoginResult:
 
 def render(result: LoginResult) -> str:
     after = (
-        "They renew by themselves while the single sign-on keeps you signed in; "
-        "run `shed sls-login` again when a tool says the sign-in expired."
+        "They renew by themselves while the single sign-on keeps you signed in (a window may flash open "
+        "briefly to do so, with no typing); run `shed sls-login` again only when a tool says the sign-in "
+        "expired."
         if result.renews
         else "Run `shed sls-login` again after that."
     )

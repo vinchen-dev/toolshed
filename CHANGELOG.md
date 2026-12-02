@@ -6,6 +6,31 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-02
+
+### Added
+- Agent events: Claude Code sessions tell the dashboard when something changes, so the Agents page follows them
+  within seconds instead of only at the scan. `shed update` installs one HTTP hook per lifecycle event (session
+  or subagent start, prompt, stop, permission, notification, session end) in `~/.claude/settings.json` pointing
+  at the dashboard's `/events/agent-watch`, keeping every other hook and key and a `.bak`, and removing them
+  when no `agent-watch` job remains. Each event asks for one coalesced snapshot (a burst becomes one run; runs
+  start no closer than a minimum gap, so events never cost more than six snapshots a minute); a stopped
+  dashboard refuses the post at once, so a session is never delayed, and the posted body is discarded, never
+  stored. The scan stays, for hangs, crashes, background commands and Codex, and the `agents` cron job can drop
+  to `every = "5m"`. `shed update --dry-run` prints what hooks it would set.
+
+### Changed
+- SLS sign-in (`sls-login`): the self-renewal now revives a lapsed portal login on its own. It was windowless
+  only, which worked while the IDaaS portal login held but failed every morning once that short-lived login
+  died overnight, so a tool said the sign-in expired and someone had to run `shed sls-login` by hand. The
+  renewal is still windowless while the login holds; when it has lapsed, a brief visible window opens for up to
+  `REVIVE_TIMEOUT_S` to let the enterprise (SASE) sign-on re-mint the login with no typing, then closes. A
+  person is needed only when that enterprise sign-on has also ended. The renewal keeps the known-good Log On
+  link and no longer risks saving a transient callback page from the revival. Inputs and result are unchanged.
+- Agents page: the Sessions list shows every active session and only the five idle ones used most recently,
+  with a link to the idle filter, which lists them all. A subagent is no longer listed once its job is done;
+  its session's counts still include it. Recent changes shows the ten newest instead of two hundred.
+
 ## [0.11.0] - 2026-12-02
 
 ### Added

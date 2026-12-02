@@ -45,11 +45,23 @@ AGENT = "Mozilla/5.0 Chrome/159.0.0.0"
 
 
 class FakeBrowser:
-    """Stands in for the Chromium: a posted SAML response, or None for a sign-in that never came."""
+    """Stands in for the Chromium: a posted SAML response, or None for a sign-in that never came.
 
-    def __init__(self, response: str | None, posted_from: str = APP_PAGE) -> None:
+    `fails_headless` makes a windowless call return None, as a lapsed portal login does, so a renewal falls
+    through to the visible revival. `headed_posted_from` lets the revival report a transient page."""
+
+    def __init__(
+        self,
+        response: str | None,
+        posted_from: str = APP_PAGE,
+        *,
+        fails_headless: bool = False,
+        headed_posted_from: str | None = None,
+    ) -> None:
         self.response = response
         self.posted_from = posted_from
+        self.headed_posted_from = headed_posted_from
+        self.fails_headless = fails_headless
         self.opened: list[dict[str, Any]] = []
 
     def capture(
@@ -58,9 +70,10 @@ class FakeBrowser:
         self.opened.append(
             {"url": url, "state": state, "timeout": timeout, "headed": headed, "user_agent": user_agent}
         )
-        if self.response is None:
+        if self.response is None or (self.fails_headless and not headed):
             return None
-        return module.Capture(self.response, self.posted_from, AGENT)
+        posted_from = self.headed_posted_from if headed and self.headed_posted_from else self.posted_from
+        return module.Capture(self.response, posted_from, AGENT)
 
 
 class FakeSts:
@@ -174,6 +187,28 @@ def test_renew_signs_in_again_with_no_window(
     assert sls_module.load_session() == sls_module.Credentials("STS.id", "secret", "token")
 
 
+def test_renew_revives_a_lapsed_login_in_a_visible_window(
+    monkeypatch: pytest.MonkeyPatch, sts: FakeSts, tmp_path: Path
+) -> None:
+    sign_in(monkeypatch, saml(READER), url=URL)
+    expire_the_session()
+    # Windowless is sent to the login page; the visible revival posts the response from a transient page.
+    fake = FakeBrowser(
+        saml(READER), fails_headless=True, headed_posted_from="https://sso.example.com/login/callback.html"
+    )
+    monkeypatch.setattr(module, "browser", fake)
+
+    module.renew()
+
+    assert [o["headed"] for o in fake.opened] == [False, True]
+    assert (fake.opened[0]["user_agent"], fake.opened[1]["user_agent"]) == (AGENT, None)
+    assert fake.opened[1]["timeout"] == module.REVIVE_TIMEOUT_S
+    assert sls_module.load_session() == sls_module.Credentials("STS.id", "secret", "token")
+    # The known-good Log On link is kept, not the revival's transient callback page.
+    note = tmp_path / "browser" / "sls-login" / "renewal.json"
+    assert json.loads(note.read_text())["address"] == APP_PAGE
+
+
 def test_renew_leaves_a_live_session_alone(monkeypatch: pytest.MonkeyPatch, sts: FakeSts) -> None:
     sign_in(monkeypatch, saml(READER), url=URL)
     fake = FakeBrowser(saml(READER))
@@ -196,19 +231,20 @@ def test_a_failed_renewal_is_not_tried_again_for_ten_minutes(
 ) -> None:
     sign_in(monkeypatch, saml(READER), url=URL)
     expire_the_session()
-    fake = FakeBrowser(None)
+    fake = FakeBrowser(None)  # neither the windowless renewal nor the visible revival produces a response
     monkeypatch.setattr(module, "browser", fake)
 
     with pytest.raises(ToolError, match="the single sign-on asked for a person to sign in"):
         module.renew()
+    assert [o["headed"] for o in fake.opened] == [False, True]  # tried windowless, then the visible revival
     with pytest.raises(ToolError, match="the last try failed, and the next one is not before 15:16"):
         module.renew()
-    assert len(fake.opened) == 1
+    assert len(fake.opened) == 2  # the back-off blocked a second attempt
 
     monkeypatch.setattr(module, "now", lambda: NOW + module.RENEW_RETRY_S + 1)
     fake.response = saml(READER)
     module.renew()
-    assert len(fake.opened) == 2
+    assert len(fake.opened) == 3  # one more: the windowless renewal, now that the session answers again
     assert sls_module.load_session() == sls_module.Credentials("STS.id", "secret", "token")
 
 

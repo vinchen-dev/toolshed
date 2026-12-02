@@ -38,6 +38,22 @@ from .sessions import claude_sessions
 DEFAULT_SESSIONS = Path.home() / ".claude" / "sessions"
 Agent = Literal["claude", "codex"]
 
+# Claude Code lifecycle events worth a fresh snapshot: a session or subagent starting, needing input, or
+# ending. `shed update` installs one HTTP hook per event pointing at the dashboard, so the Agents page follows
+# a change within seconds instead of waiting for the five-minute scan. Tool calls are left out on purpose: a
+# busy session makes them many times a minute, and the scan still catches hangs, crashes, commands and Codex.
+EVENT_HOOKS = (
+    "SessionStart",
+    "SessionEnd",
+    "UserPromptSubmit",
+    "Stop",
+    "StopFailure",
+    "Notification",
+    "PermissionRequest",
+    "SubagentStart",
+    "SubagentStop",
+)
+
 
 class Input(BaseModel):
     stall_after: str = Field(

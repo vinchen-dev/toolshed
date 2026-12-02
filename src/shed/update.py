@@ -1,27 +1,37 @@
 """`shed update`: one command that brings this machine up to date after a pull or a `uv add`.
 
 Syncs the venv, reinstalls the global `shed` (so it sees new dependencies), installs Playwright's Chromium
-for the venv and for the global `shed` when it is a dependency, links every skill, and registers every tool
-group found under tools/ (plus the job tools) as its own MCP server in Claude Code at user scope. Every step
-is idempotent."""
+for the venv and for the global `shed` when it is a dependency, links every skill, registers every tool
+group found under tools/ (plus the job tools) as its own MCP server in Claude Code at user scope, and sets the
+Claude Code event hooks that let an agent-event tool's dashboard page follow a session live. Every step is
+idempotent."""
 
 from __future__ import annotations
 
+import copy
 import importlib.util
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import which
+from typing import Any
 
-from shed.cron import shed_executable
+from shed.cron import CRON_FILE, load_jobs, shed_executable
 from shed.job_tools import JOBS_GROUP
-from shed.lib.errors import EXIT_FAILURE, EXIT_OK, ToolError
+from shed.lib.errors import EXIT_FAILURE, EXIT_OK, ShedError, ToolError
 from shed.lib.shell import sh
-from shed.registry import SHED_ROOT, TOOLS_DIR, list_groups
+from shed.registry import SHED_ROOT, TOOLS_DIR, list_groups, load_tool_module
 from shed.skills import CLAUDE_SKILLS_DIR, SKILLS_DIR, link_skills
+from shed.ui import DEFAULT_HOST, DEFAULT_PORT
 from shed.version import current as shed_version
 
 SERVER_PREFIX = "tool-shed"
+CLAUDE_SETTINGS = Path.home() / ".claude" / "settings.json"
+EVENT_BASE = (
+    f"http://{DEFAULT_HOST}:{DEFAULT_PORT}/events/"  # how the shed's agent-event hooks are recognised
+)
+EVENT_TIMEOUT_S = 2  # a hook that cannot reach a stopped dashboard fails at once; a hung one costs this much
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,8 +151,108 @@ def registrations(tools_dir: Path = TOOLS_DIR, agents: Sequence[str] = tuple(AGE
     return out
 
 
+def wanted_event_hooks(cron_file: Path, tools_dir: Path) -> dict[str, list[str]]:
+    """Event name -> dashboard URLs to post to: one per Claude Code event an enabled, scheduled tool declares.
+
+    The event names live on the tool (its `EVENT_HOOKS`), read through the registry; this host code only owns
+    the hook mechanics. A tool with no scheduled job, or none that declares events, contributes nothing."""
+    wanted: dict[str, list[str]] = {}
+    for job in load_jobs(cron_file):
+        if not job.enabled:
+            continue
+        try:
+            events = getattr(load_tool_module(job.tool, tools_dir), "EVENT_HOOKS", ())
+        except (ShedError, ToolError):
+            continue  # a job for a tool this machine no longer has: nothing to hook
+        url = f"{EVENT_BASE}{job.tool}"
+        for event in events:
+            urls = wanted.setdefault(event, [])
+            if url not in urls:
+                urls.append(url)
+    return wanted
+
+
+def _is_shed_group(group: Any) -> bool:
+    """Whether a hook group is one the shed wrote: an HTTP hook posting to the dashboard events path."""
+    hooks = group.get("hooks") if isinstance(group, dict) else None
+    return isinstance(hooks, list) and any(
+        isinstance(h, dict) and h.get("type") == "http" and str(h.get("url", "")).startswith(EVENT_BASE)
+        for h in hooks
+    )
+
+
+def _event_group(url: str) -> dict[str, Any]:
+    return {"hooks": [{"type": "http", "url": url, "timeout": EVENT_TIMEOUT_S}]}
+
+
+def merge_event_hooks(settings: dict[str, Any], wanted: dict[str, list[str]]) -> dict[str, Any]:
+    """Return `settings` with the shed's event hooks set to exactly `wanted`, every other hook and key kept.
+
+    Groups the shed wrote are stripped first, then the wanted ones added, so it is idempotent/reversible."""
+    result = copy.deepcopy(settings)
+    raw = result.get("hooks")
+    hooks: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
+    for event in list(hooks):
+        groups = hooks[event]
+        if not isinstance(groups, list):
+            continue  # a value the shed never writes; leave it untouched
+        kept = [g for g in groups if not _is_shed_group(g)]
+        if kept:
+            hooks[event] = kept
+        else:
+            del hooks[event]
+    for event, urls in wanted.items():
+        groups = hooks.get(event)
+        base = groups if isinstance(groups, list) else []
+        hooks[event] = base + [_event_group(u) for u in urls]
+    if hooks or "hooks" in result:
+        result["hooks"] = hooks
+    return result
+
+
+def _write_settings(path: Path, data: dict[str, Any], previous: str | None) -> None:
+    """Write the settings atomically, keeping the previous content beside it as a one-deep backup."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if previous is not None:
+        (path.parent / f"{path.name}.bak").write_text(previous, encoding="utf-8")
+    tmp = path.parent / f"{path.name}.tmp"
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def apply_event_hooks(
+    cron_file: Path, tools_dir: Path, settings: Path, *, dry_run: bool, out: Callable[[str], None]
+) -> None:
+    """Install (or remove) the shed's agent-event hooks in the Claude Code settings file, leaving the rest.
+
+    Idempotent: writes only when the merge changes the file, and never touches a file it cannot parse."""
+    wanted = wanted_event_hooks(cron_file, tools_dir)
+    previous: str | None = None
+    current: dict[str, Any] = {}
+    if settings.is_file():
+        try:
+            previous = settings.read_text(encoding="utf-8")
+            current = json.loads(previous) if previous.strip() else {}
+        except (OSError, ValueError) as exc:
+            return out(f"event hooks: left {settings} unchanged, it is not valid JSON ({exc})")
+        if not isinstance(current, dict):
+            return out(f"event hooks: left {settings} unchanged, it is not a JSON object")
+        if "hooks" in current and not isinstance(current["hooks"], dict):
+            return out(f"event hooks: left {settings} unchanged, its 'hooks' is not an object")
+    merged = merge_event_hooks(current, wanted)
+    events = ", ".join(sorted(wanted)) or "none"
+    if merged == current:
+        return out(f"event hooks: already current in {settings} ({events})")
+    if dry_run:
+        return out(f"would set {len(wanted)} event hook(s) in {settings}: {events}")
+    _write_settings(settings, merged, previous)
+    out(f"event hooks: updated {settings} ({events})")
+
+
 def run_update(
     *,
+    cron_file: Path | None = None,
+    claude_settings: Path | None = None,
     tools_dir: Path = TOOLS_DIR,
     skills_dir: Path = SKILLS_DIR,
     skills_target: Path = CLAUDE_SKILLS_DIR,
@@ -151,6 +261,8 @@ def run_update(
     dry_run: bool = False,
     out: Callable[[str], None] = print,
 ) -> int:
+    cron_file = CRON_FILE if cron_file is None else cron_file  # resolved here so tests can point them away
+    claude_settings = CLAUDE_SETTINGS if claude_settings is None else claude_settings
     out(f"shed {shed_version()} at {SHED_ROOT}")
     present = [agent for agent in AGENTS if which(agent) is not None]
     for agent in AGENTS:
@@ -167,6 +279,7 @@ def run_update(
             out(f"would run: {reg.remove.text()}")
             out(f"would run: {reg.add.text()}")
         out(f"would link skills from {skills_dir} into {skills_target}")
+        apply_event_hooks(cron_file, tools_dir, claude_settings, dry_run=True, out=out)
         return EXIT_OK
     failed = False
     for step in steps:
@@ -192,5 +305,6 @@ def run_update(
     for item in linked:
         out(f"skill {item.name}: {item.status}")
     out(f"{len(linked)} skills linked into {skills_target}")
+    apply_event_hooks(cron_file, tools_dir, claude_settings, dry_run=False, out=out)
     out("Next: run `shed start` so the dashboard and scheduler load the new code.")
     return EXIT_FAILURE if failed else EXIT_OK

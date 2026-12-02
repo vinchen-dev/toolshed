@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import threading
+import time
 import webbrowser
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -52,6 +53,12 @@ DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 REFRESH_S = 30
 BUSY_REFRESH_S = 3
+EVENT_SETTLE_S = (
+    2.0  # a burst of events settles into one run; the delay also lets the agent write its records
+)
+EVENT_MIN_GAP_S = (
+    10.0  # runs start no closer than this, so events never cost more than six snapshots a minute
+)
 _FENCE = re.compile(r"^```.*$", re.MULTILINE)
 _ISO = re.compile(r"^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(?:\.\d+)?(?:[+-]\d\d:\d\d|Z)?$")
 _TITLE_KEYS = ("name", "env", "id", "title", "label", "job", "kind")
@@ -966,6 +973,56 @@ def tunnels_page(
 # --- server ---------------------------------------------------------------------------------------
 
 
+def _start_timer(delay: float, fire: Callable[[], None]) -> None:
+    timer = threading.Timer(delay, fire)
+    timer.daemon = True
+    timer.start()
+
+
+class Coalescer:
+    """Turns a burst of events for a named job into at most one run per `min_gap`, after a short `settle` delay.
+
+    The first event of a burst schedules a run `settle` seconds out; events that arrive before it fires are
+    absorbed. Each run starts no sooner than `min_gap` after the previous one started, so a busy machine
+    cannot drive more than one run per gap; an event inside the gap, or while a run is in flight, still earns
+    exactly one more run once the gap allows. The clock and the timer are seams the tests replace."""
+
+    def __init__(
+        self,
+        run: Callable[[str], None],
+        *,
+        settle: float,
+        min_gap: float,
+        clock: Callable[[], float] = time.monotonic,
+        schedule: Callable[[float, Callable[[], None]], None] = _start_timer,
+    ) -> None:
+        self._run = run
+        self._settle = settle
+        self._min_gap = min_gap
+        self._clock = clock
+        self._schedule = schedule
+        self._lock = threading.Lock()
+        self._pending: set[str] = set()
+        self._last_start: dict[str, float] = {}
+
+    def event(self, name: str) -> None:
+        """Ask for a run of `name`, soon. A no-op while one is already scheduled and not yet started."""
+        with self._lock:
+            if name in self._pending:
+                return
+            now = self._clock()
+            earliest = self._last_start.get(name, now - self._min_gap) + self._min_gap
+            delay = max(self._settle, earliest - now)
+            self._pending.add(name)
+        self._schedule(delay, lambda: self._fire(name))
+
+    def _fire(self, name: str) -> None:
+        with self._lock:
+            self._pending.discard(name)
+            self._last_start[name] = self._clock()
+        self._run(name)
+
+
 class UIServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -986,6 +1043,8 @@ class UIServer(ThreadingHTTPServer):
         tools_dir: Path = TOOLS_DIR,
         schedule: bool = False,
         tunnels: TunnelManager | None = None,
+        event_settle: float = EVENT_SETTLE_S,
+        event_min_gap: float = EVENT_MIN_GAP_S,
     ) -> None:
         super().__init__(address, Handler)
         self.cron_file = cron_file
@@ -1004,6 +1063,7 @@ class UIServer(ThreadingHTTPServer):
         self.page_notices: dict[str, tuple[str, bool]] = {}  # tool -> (text, is an error), shown once
         self._stop = threading.Event()
         self._scheduler: threading.Thread | None = None
+        self.events = Coalescer(self.run_async, settle=event_settle, min_gap=event_min_gap)
 
     def url(self) -> str:
         host, port = self.server_address[0], self.server_address[1]
@@ -1062,6 +1122,20 @@ class UIServer(ThreadingHTTPServer):
         self.notices.pop(name, None)
         threading.Thread(target=work, daemon=True, name=f"run-{name}").start()
 
+    def on_event(self, tool: str) -> None:
+        """An agent event asks for a soon, coalesced run of every enabled job that runs `tool`.
+
+        A tool with no job, or one the cron file does not name, schedules nothing. A cron file that will not
+        parse is reported and dropped, so a stray settings mistake never reaches the agent that posted."""
+        try:
+            jobs = self.jobs()
+        except ToolError as exc:
+            print(f"events: {exc}", file=sys.stderr)
+            return
+        for job in jobs:
+            if job.enabled and job.tool == tool:
+                self.events.event(job.name)
+
     def start_scheduler(self) -> None:
         def loop() -> None:
             while True:
@@ -1085,6 +1159,7 @@ class UIServer(ThreadingHTTPServer):
 _JOB = re.compile(r"^/jobs/([^/]+)$")
 _RUN = re.compile(r"^/jobs/([^/]+)/runs/([^/]+)$")
 _RUN_NOW = re.compile(r"^/jobs/([^/]+)/run$")
+_EVENT = re.compile(r"^/events/([a-z0-9][a-z0-9-]*)$")
 _TUNNEL_ACTION = re.compile(r"^/tunnels/([0-9a-f]+)/(start|stop|restart|remove)$")
 _VIEW = re.compile(r"^/view/([^/]+)$")
 _PAGE = re.compile(r"^/page/([a-z0-9][a-z0-9-]*)$")
@@ -1167,6 +1242,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def _job(self, name: str) -> Job | None:
         return next((job for job in self.ui.jobs() if job.name == name), None)
+
+    def _agent_event(self, tool: str) -> None:
+        """An agent lifecycle event: drain and discard the body, answer at once, then ask for a snapshot."""
+        remaining = int(self.headers.get("Content-Length") or 0)
+        while remaining > 0:  # drained so the connection stays clean; never read into a variable or stored
+            chunk = self.rfile.read(min(remaining, 65536))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self.end_headers()
+        self.ui.on_event(tool)
 
     def do_GET(self) -> None:
         url = urlsplit(self.path)
@@ -1341,6 +1428,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlsplit(self.path).path.rstrip("/") or "/"
+        if m := _EVENT.match(path):
+            return self._agent_event(m.group(1))
         if m := _PAGE.match(path):
             return self._tool_page_save(m.group(1))
         if self._tunnel_action(path):

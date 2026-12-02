@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import importlib
 import time
+from collections import Counter
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -56,6 +58,54 @@ def mixed(home: Any) -> None:
     home.session(pid=4413, sid=OTHER, status="idle", name="notes-4f", cwd=NOTES)
     home.transcript(finished(ago(hours=3)), sid=OTHER, cwd=NOTES)
     home.transcript(finished(ago(hours=5)), sid="33333333-aaaa-bbbb-cccc-000000000003", written=ago(hours=5))
+
+
+def session_item(index: int, state: str, **more: Any) -> Any:
+    """A session as a stored result holds it; ``more`` overrides or adds fields."""
+    fields: dict[str, Any] = {
+        "id": f"{index:08d}-aaaa",
+        "agent": "claude",
+        "name": f"project-{index}",
+        "project": f"/tmp/work/p{index}",
+        "pid": 4000 + index,
+        "model": MODEL,
+        "state": state,
+        "reason": "Idle for 3h 00m." if state == "idle" else "Busy for 3m; last sign of progress 20s ago.",
+        "quiet_s": 20,
+    }
+    return models.SessionItem(**(fields | more))
+
+
+def subagent_item(agent_id: str, state: str, description: str, under: Sequence[Any] = ()) -> Any:
+    return models.SubagentItem(
+        id=agent_id,
+        type="Explore",
+        description=description,
+        mode="foreground",
+        depth=1,
+        state=state,
+        reason="-",
+        subagents=list(under),
+    )
+
+
+def report_of(sessions: Sequence[Any]) -> Any:
+    return models.Report(
+        taken="2026-11-23 17:00:00",
+        stall_after_s=300,
+        window_s=1800,
+        retain_s=86400,
+        versions={},
+        counts=dict(Counter(session.state for session in sessions)),
+        attention=0,
+        sessions=list(sessions),
+        notes=[],
+    )
+
+
+def named(index: int) -> str:
+    """The cell that names the session ``session_item(index, ...)`` makes."""
+    return f'<b class="name">project-{index}</b>'
 
 
 def page(runs: list[RunRecord], query: dict[str, str] | None = None, now: datetime | None = None) -> str:
@@ -136,9 +186,64 @@ def test_the_change_list_is_capped(home: Any) -> None:
         for step in range(260, 0, -1)
     ]
     html = page(flips, now=NOW + timedelta(minutes=261))
-    assert html.count('class="change"') == 200
-    assert "Showing the newest 200 changes." in html
+    assert html.count('class="change"') == 10
+    assert "Showing the newest 10 changes." in html
+    newest = html[html.index("Recent changes") :]
+    assert "21:20" in newest and "21:11" in newest and "21:10" not in newest, (
+        "the ten newest are the ones kept"
+    )
     assert "Showing the newest" not in page(flips[:3], now=NOW + timedelta(minutes=261))
+
+
+def test_every_active_session_is_listed_and_only_the_five_most_recent_idle_ones() -> None:
+    active = [session_item(0, "working"), session_item(1, "needs-input")]
+    idle = [session_item(10 + n, "idle", quiet_s=n * 3600) for n in range(1, 9)]  # project-11 is the newest
+    unknown = session_item(30, "idle", quiet_s=None)
+    runs = [record(report_of([*reversed(idle), unknown, *active]), NOW)]
+    part = sessions_part(page(runs))
+    assert "11 live, 1 needs attention and comes first" in part, "the count is of every live session"
+    assert all(named(index) in part for index in (0, 1, 11, 12, 13, 14, 15))
+    assert not any(named(index) in part for index in (16, 17, 18, 30))
+    assert 'Showing the 5 most recent of 9 idle sessions. <a href="?state=idle">Show all idle</a>' in part
+    every_idle = sessions_part(page(runs, {"state": "idle"}))
+    assert all(named(index) in every_idle for index in (*range(11, 19), 30))
+    assert "Showing the 5 most recent" not in every_idle
+    assert "Showing the 5 most recent" not in sessions_part(page([record(report_of(idle[:5]), NOW)]))
+
+
+def test_the_link_to_every_idle_session_keeps_the_project_filter() -> None:
+    idle = [session_item(n, "idle", quiet_s=n, project="/tmp/work/shared") for n in range(1, 8)]
+    other = session_item(9, "idle", quiet_s=0)
+    part = sessions_part(page([record(report_of([*idle, other]), NOW)], {"project": "shared"}))
+    assert 'Showing the 5 most recent of 7 idle sessions. <a href="?project=shared&amp;state=idle">' in part
+    assert named(5) in part and named(6) not in part and named(9) not in part
+
+
+def test_an_idle_session_with_trouble_under_it_counts_as_active() -> None:
+    stuck = subagent_item("a1", "stalled", "wait for approval")
+    idle = [session_item(n, "idle", quiet_s=n) for n in range(1, 7)]
+    troubled = session_item(8, "idle", quiet_s=90000, subagents=[stuck], subagents_running=1)
+    part = sessions_part(page([record(report_of([*idle, troubled]), NOW)]))
+    assert named(8) in part and "wait for approval" in part
+    assert "Showing the 5 most recent of 6 idle sessions." in part
+
+
+def test_a_subagent_whose_job_is_done_is_not_listed_under_its_session() -> None:
+    parent = subagent_item(
+        "a2", "done", "plan the rollout", [subagent_item("a3", "working", "read the docs")]
+    )
+    under = [subagent_item("a1", "done", "lint the change"), parent, subagent_item("a4", "failed", "run it")]
+    owner = session_item(0, "working", subagents=under, subagents_running=1, subagents_finished=3)
+    alone = session_item(
+        1, "working", subagents=[subagent_item("a5", "done", "tidy up")], subagents_finished=1
+    )
+    html = page([record(report_of([owner, alone]), NOW)])
+    part = sessions_part(html)
+    assert "lint the change" not in part and "tidy up" not in part
+    assert "plan the rollout" in part and "read the docs" in part, "one with work still under it stays"
+    assert "run it" in part, "a subagent that failed stays"
+    assert "subagents: 1 running, 3 finished" in part and "subagents: 0 running, 1 finished" in part
+    assert f'id="s-{alone.id[:8]}"' not in part, "a session left with nothing under it has no fold"
 
 
 def test_the_state_and_project_filters_narrow_the_session_tree(home: Any) -> None:
@@ -179,36 +284,11 @@ def test_a_quiet_machine_says_nothing_needs_attention(home: Any) -> None:
 
 
 def test_a_day_of_snapshots_of_fifteen_sessions_renders_quickly() -> None:
-    def session(index: int, state: str) -> Any:
-        reason = "Idle for 3h 00m." if state == "idle" else "Busy for 3m; last sign of progress 20s ago."
-        return models.SessionItem(
-            id=f"{index:08d}-aaaa",
-            agent="claude",
-            name=f"project-{index}",
-            project=f"/tmp/work/p{index}",
-            pid=4000 + index,
-            model=MODEL,
-            state=state,
-            reason=reason,
-            quiet_s=20,
-        )
-
     def report(flip: bool) -> Any:
-        sessions = [session(i, "working" if (i < 3) != flip else "idle") for i in range(15)]
-        return models.Report(
-            taken="2026-11-23 17:00:00",
-            stall_after_s=300,
-            window_s=1800,
-            retain_s=86400,
-            versions={},
-            counts={"working": 3, "idle": 12},
-            attention=0,
-            sessions=sessions,
-            notes=[],
-        )
+        return report_of([session_item(i, "working" if (i < 3) != flip else "idle") for i in range(15)])
 
     runs = [record(report(step % 2 == 0), NOW - timedelta(minutes=step)) for step in range(1440)]
     began = time.perf_counter()
     html = page(runs)
     assert time.perf_counter() - began < 5
-    assert html.count('class="change"') == 200
+    assert html.count('class="change"') == 10

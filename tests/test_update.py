@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -37,12 +38,16 @@ def no_global_shed() -> Path:
 
 
 @pytest.fixture
-def recorder(monkeypatch: pytest.MonkeyPatch) -> Recorder:
-    """Record every command instead of running it, on a machine with no global shed installed."""
+def recorder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Recorder:
+    """Record every command instead of running it, with no global shed and away from the real config files."""
     rec = Recorder()
     monkeypatch.setattr(update, "sh", rec)
     monkeypatch.setattr(update, "which", lambda name: f"/usr/local/bin/{name}")
     monkeypatch.setattr(update, "shed_executable", no_global_shed)
+    monkeypatch.setattr(
+        update, "CRON_FILE", tmp_path / "absent-cron.toml"
+    )  # no real jobs or settings touched
+    monkeypatch.setattr(update, "CLAUDE_SETTINGS", tmp_path / "absent-settings.json")
     return rec
 
 
@@ -253,3 +258,157 @@ def test_update_installs_cloudflared_only_when_missing_and_brew_is_present(
         out=lambda _: None,
     )
     assert "brew install cloudflared" not in recorder.lines()
+
+
+# --- agent-event hooks ---------------------------------------------------------------------------
+
+
+def event_tool(tools_dir: Path, name: str, events: tuple[str, ...]) -> None:
+    """A loadable tool module that declares EVENT_HOOKS, as agent-watch does."""
+    folder = tools_dir / "core" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tool.py").write_text(f"TOOL = None\nEVENT_HOOKS = {events!r}\n")
+
+
+def watched(tmp_path: Path, *, every: str = "5m", enabled: bool = True) -> tuple[Path, Path]:
+    """A tools tree with a `watcher` tool and a cron file that schedules it; gives back (cron_file, tools)."""
+    tools = tmp_path / "tools"
+    event_tool(tools, "watcher", ("SessionStart", "Stop"))
+    cron = tmp_path / "cron.toml"
+    flag = "" if enabled else "enabled = false\n"
+    cron.write_text(f'[jobs.watch]\ntool = "watcher"\nevery = "{every}"\n{flag}')
+    return cron, tools
+
+
+def url_for(tool: str) -> str:
+    return f"{update.EVENT_BASE}{tool}"
+
+
+def hook_urls(settings: dict[str, Any], event: str) -> list[str]:
+    return [
+        h["url"]
+        for group in settings.get("hooks", {}).get(event, [])
+        for h in group.get("hooks", [])
+        if h.get("type") == "http"
+    ]
+
+
+def apply(cron: Path, tools: Path, settings: Path, *, dry_run: bool = False) -> list[str]:
+    said: list[str] = []
+    update.apply_event_hooks(cron, tools, settings, dry_run=dry_run, out=said.append)
+    return said
+
+
+def test_wanted_event_hooks_reads_the_events_off_the_scheduled_tool(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path)
+    assert update.wanted_event_hooks(cron, tools) == {
+        "SessionStart": [url_for("watcher")],
+        "Stop": [url_for("watcher")],
+    }
+
+
+def test_a_disabled_job_contributes_no_event_hooks(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path, enabled=False)
+    assert update.wanted_event_hooks(cron, tools) == {}
+
+
+def test_event_hooks_are_added_beside_other_hooks_and_keys(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path)
+    settings = tmp_path / "settings.json"
+    other = {"type": "command", "command": "echo hi"}
+    before = {
+        "hooks": {"Stop": [{"hooks": [other]}], "PreToolUse": [{"matcher": "Bash", "hooks": [other]}]},
+        "theme": "dark",
+    }
+    settings.write_text(json.dumps(before))
+    apply(cron, tools, settings)
+    after = json.loads(settings.read_text())
+    assert after["theme"] == "dark"  # untouched key
+    assert after["hooks"]["PreToolUse"] == before["hooks"]["PreToolUse"]  # untouched hook
+    assert after["hooks"]["Stop"][0]["hooks"] == [other]  # the command hook is kept, first
+    assert hook_urls(after, "Stop") == [url_for("watcher")]  # and the shed's http hook added
+    assert hook_urls(after, "SessionStart") == [url_for("watcher")]
+
+
+def test_applying_event_hooks_twice_changes_nothing_the_second_time(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path)
+    settings = tmp_path / "settings.json"
+    apply(cron, tools, settings)
+    first = settings.read_text()
+    said = apply(cron, tools, settings)
+    assert settings.read_text() == first  # not rewritten
+    assert any("already current" in line for line in said)
+
+
+def test_an_older_shed_hook_form_is_replaced(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path)
+    settings = tmp_path / "settings.json"
+    stale = {"hooks": {"Stop": [{"hooks": [{"type": "http", "url": url_for("watcher"), "timeout": 99}]}]}}
+    settings.write_text(json.dumps(stale))
+    apply(cron, tools, settings)
+    groups = json.loads(settings.read_text())["hooks"]["Stop"]
+    assert len(groups) == 1 and groups[0]["hooks"][0]["timeout"] == update.EVENT_TIMEOUT_S
+
+
+def test_event_hooks_are_removed_when_nothing_schedules_the_tool(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path)
+    settings = tmp_path / "settings.json"
+    other = {"type": "command", "command": "echo hi"}
+    apply(cron, tools, settings)
+    (tmp_path / "settings.json").write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    **json.loads(settings.read_text())["hooks"],
+                    "Stop": [{"hooks": [other]}] + json.loads(settings.read_text())["hooks"]["Stop"],
+                }
+            }
+        )
+    )
+    empty_cron, _ = watched(tmp_path / "off", enabled=False)
+    apply(empty_cron, tools, settings)
+    after = json.loads(settings.read_text())
+    assert "SessionStart" not in after["hooks"]  # the shed's own event is gone
+    assert after["hooks"]["Stop"] == [{"hooks": [other]}]  # the user's command hook stays
+
+
+def test_a_missing_settings_file_is_created_with_only_the_hooks(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path)
+    settings = tmp_path / "new" / "settings.json"
+    apply(cron, tools, settings)
+    assert set(json.loads(settings.read_text())) == {"hooks"}
+    assert hook_urls(json.loads(settings.read_text()), "Stop") == [url_for("watcher")]
+
+
+def test_a_settings_file_that_is_not_json_is_left_alone(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path)
+    settings = tmp_path / "settings.json"
+    settings.write_text("{ not json")
+    said = apply(cron, tools, settings)
+    assert settings.read_text() == "{ not json"  # untouched
+    assert any("not valid JSON" in line for line in said)
+
+
+def test_a_settings_file_whose_hooks_is_not_an_object_is_left_alone(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path)
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"hooks": [1, 2, 3]}))
+    said = apply(cron, tools, settings)
+    assert json.loads(settings.read_text()) == {"hooks": [1, 2, 3]}
+    assert any("'hooks' is not an object" in line for line in said)
+
+
+def test_the_previous_settings_are_kept_as_a_backup(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path)
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"theme": "dark"}))
+    apply(cron, tools, settings)
+    assert json.loads((tmp_path / "settings.json.bak").read_text()) == {"theme": "dark"}
+
+
+def test_dry_run_plans_the_event_hooks_and_writes_nothing(tmp_path: Path) -> None:
+    cron, tools = watched(tmp_path)
+    settings = tmp_path / "settings.json"
+    said = apply(cron, tools, settings, dry_run=True)
+    assert not settings.exists()
+    assert any("would set 2 event hook(s)" in line and "SessionStart, Stop" in line for line in said)
