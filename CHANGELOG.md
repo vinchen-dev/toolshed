@@ -6,6 +6,25 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-02
+
+### Added
+- `lark-send` (SN/lark): post a text, with an optional title, to your Lark as the personal bot. It only reaches
+  a chat on the send list in `~/.config/shed/lark.toml`: with no `--to` it posts to the list's default chat,
+  and a chat id, a person or a chat that is not on the list is refused before anything is sent. With nothing
+  on the list, nothing is sent. A message cannot tag anyone, and `--dry-run` shows what would go where.
+- Dashboard: the "Lark sending" page (`/page/lark-send`) edits the send list. Its Refresh button
+  fetches the chats the personal bot is in from Lark; the page never asks by itself. Each fetched chat has
+  Allow sending, and a listed one has Make default and Remove; a chat is allowed by picking it, never by
+  typing an id.
+- Dashboard: a tool can ship `page.py` (`TITLE`, `page(query)`, `submit(form)`) for a page of its own at
+  `/page/<tool>`, linked in the nav. It needs no scheduled job and can save a setting, so it answers this
+  machine only: a request through a tunnel, a proxy or from another website gets 403.
+
+### Changed
+- Dashboard: a page is no longer refreshed while the cursor is in a field on it, so a half-typed entry, such as
+  a tunnel address, is not wiped by the 30-second refresh or by a job recording a run.
+
 ## [0.10.0] - 2026-12-01
 
 ### Added
@@ -226,3 +245,4 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 | sls-login | 0.1.0 | first version |
 | lark-app-access | 0.2.0 | `--user`, `--group` and `--private-group` (0.1.0 was the first version) |
 | lark-login | 0.1.0 | first version |
+| lark-send | 0.1.0 | first version |

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import html
 import importlib
+import ipaddress
 import os
 import re
 import sys
@@ -43,7 +44,7 @@ from shed.cron import (
 )
 from shed.lib.errors import ToolError, UsageError
 from shed.lib.output import to_json
-from shed.registry import TOOLS_DIR, list_groups, load_all_tools, load_tool_module
+from shed.registry import TOOLS_DIR, list_groups, load_all_tools, load_tool_module, tool_dirs
 from shed.tunnels import TunnelManager
 from shed.version import current as shed_version
 
@@ -245,10 +246,16 @@ _SCRIPT = """
 const REFRESH_MS = %d;
 const WATCH_MS = 3000;
 let stamp = document.getElementById('main').dataset.stamp || null;
+function typing() {
+  const at = document.activeElement;
+  return !!(at && at.closest('#main') && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
+}
 async function refresh() {
+  if (typing()) return;  // replacing the page would wipe a half-typed field
   try {
     const r = await fetch(location.pathname + location.search, {cache: 'no-store'});
     const d = new DOMParser().parseFromString(await r.text(), 'text/html');
+    if (typing()) return;  // a field got the cursor while the page was on its way
     stamp = d.getElementById('main').dataset.stamp || stamp;
     const open = {};
     document.querySelectorAll('#main details').forEach((x, i) => { open[x.id || i] = x.open; });
@@ -527,12 +534,14 @@ def page(
     scheduler: bool,
     refresh_s: int = REFRESH_S,
     views: Mapping[str, str] | None = None,
+    pages: Mapping[str, str] | None = None,
     strip: str = "",
     stamp: str = "",
 ) -> str:
     """One whole page. ``stamp`` marks which recorded runs it shows, so its script can tell when to refresh."""
     sched = pill("ok", "scheduler on") if scheduler else pill("off", "scheduler off")
     links = "".join(f'<a href="/view/{esc(job)}">{esc(label)}</a>' for job, label in (views or {}).items())
+    links += "".join(f'<a href="/page/{esc(tool)}">{esc(label)}</a>' for tool, label in (pages or {}).items())
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
@@ -782,20 +791,74 @@ def tools_page(tools_dir: Path) -> str:
 ViewFn = Callable[[str, Sequence[RunRecord], datetime, Mapping[str, str]], str]
 
 
-def tool_view(tool: str, tools_dir: Path) -> tuple[str, ViewFn] | None:
-    """(title, view function) from tools/<tool>/view.py, which gives that tool's jobs their own page."""
+def _beside_tool(tool: str, tools_dir: Path, module: str) -> Any | None:
+    """The module tools/<tool>/<module>.py, or None when the tool or that file does not exist."""
     try:
-        module = load_tool_module(tool, tools_dir)
+        package = load_tool_module(tool, tools_dir).__package__
     except UsageError:
         return None
-    name = f"{module.__package__}.view"
+    name = f"{package}.{module}"
     try:
-        found = importlib.import_module(name)
+        return importlib.import_module(name)
     except ModuleNotFoundError as exc:
         if exc.name == name:
             return None
         raise
-    return str(getattr(found, "TITLE", tool)), cast(ViewFn, found.view)
+
+
+def tool_view(tool: str, tools_dir: Path) -> tuple[str, ViewFn] | None:
+    """(title, view function) from tools/<tool>/view.py, which gives that tool's jobs their own page."""
+    found = _beside_tool(tool, tools_dir, "view")
+    return None if found is None else (str(getattr(found, "TITLE", tool)), cast(ViewFn, found.view))
+
+
+# --- tool pages -----------------------------------------------------------------------------------
+
+PageFn = Callable[[Mapping[str, str]], str]
+SubmitFn = Callable[[Mapping[str, str]], str]
+MAX_FORM_BYTES = 64 * 1024
+_LOOPBACK_NAMES = ("localhost", "127.0.0.1", "[::1]")
+# Headers a proxy or a tunnel adds. A request typed into a browser on this machine carries none of them.
+FORWARDED_HEADERS = (
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
+    "true-client-ip",
+    "cf-connecting-ip",
+    "cf-ray",
+    "cf-visitor",
+    "cdn-loop",
+)
+
+
+def tool_page(tool: str, tools_dir: Path) -> tuple[str, PageFn, SubmitFn] | None:
+    """(title, page, submit) from tools/<tool>/page.py: a page of the tool's own that can save a setting."""
+    found = _beside_tool(tool, tools_dir, "page")
+    if found is None:
+        return None
+    return str(getattr(found, "TITLE", tool)), cast(PageFn, found.page), cast(SubmitFn, found.submit)
+
+
+def local_request(headers: Mapping[str, str], peer: str, port: int, *, post: bool) -> bool:
+    """Whether a request came from this machine itself, not through a tunnel, a proxy or another site's form.
+
+    No single sign is promised by a tunnel, so the peer, the Host, the forwarding headers and, for a save,
+    the Origin must all agree.
+    """
+    seen = {name.lower(): value.strip().lower() for name, value in headers.items()}
+    try:
+        if not ipaddress.ip_address(peer).is_loopback:
+            return False
+    except ValueError:
+        return False
+    host = seen.get("host", "")
+    if host not in {f"{name}:{port}" for name in _LOOPBACK_NAMES}:
+        return False
+    if any(name in seen for name in FORWARDED_HEADERS):
+        return False
+    return not post or seen.get("origin") == f"http://{host}"
 
 
 def tunnels_page(
@@ -937,6 +1000,8 @@ class UIServer(ThreadingHTTPServer):
         self.notices: dict[str, str] = {}
         self.running: set[str] = set()
         self._views: dict[str, tuple[str, ViewFn] | None] = {}
+        self._pages: dict[str, tuple[str, PageFn, SubmitFn] | None] = {}
+        self.page_notices: dict[str, tuple[str, bool]] = {}  # tool -> (text, is an error), shown once
         self._stop = threading.Event()
         self._scheduler: threading.Thread | None = None
 
@@ -961,6 +1026,19 @@ class UIServer(ThreadingHTTPServer):
         }
         dupes = {title for title, n in Counter(found.values()).items() if n > 1}
         return {job: f"{title} ({job})" if title in dupes else title for job, title in found.items()}
+
+    def page_for(self, tool: str) -> tuple[str, PageFn, SubmitFn] | None:
+        if tool not in self._pages:
+            self._pages[tool] = tool_page(tool, self.tools_dir)
+        return self._pages[tool]
+
+    def pages(self) -> dict[str, str]:
+        """Tool name -> page title for every tool whose folder holds a page.py."""
+        return {
+            tool: found[0]
+            for tool, folder in sorted(tool_dirs(self.tools_dir).items())
+            if (folder / "page.py").is_file() and (found := self.page_for(tool))
+        }
 
     def run_jobs(self, *, force: bool = False, only: Sequence[str] = ()) -> list[RunRecord]:
         with cron_lock(self.lock_file):
@@ -1009,6 +1087,7 @@ _RUN = re.compile(r"^/jobs/([^/]+)/runs/([^/]+)$")
 _RUN_NOW = re.compile(r"^/jobs/([^/]+)/run$")
 _TUNNEL_ACTION = re.compile(r"^/tunnels/([0-9a-f]+)/(start|stop|restart|remove)$")
 _VIEW = re.compile(r"^/view/([^/]+)$")
+_PAGE = re.compile(r"^/page/([a-z0-9][a-z0-9-]*)$")
 _API_LATEST = re.compile(r"^/api/jobs/([^/]+)/latest$")
 _API_RUNS = re.compile(r"^/api/jobs/([^/]+)/runs$")
 _API_RUN = re.compile(r"^/api/jobs/([^/]+)/runs/([^/]+)$")
@@ -1023,18 +1102,39 @@ class Handler(BaseHTTPRequestHandler):
     def ui(self) -> UIServer:
         return cast(UIServer, self.server)
 
-    def _send(self, body: str, content_type: str = "text/html; charset=utf-8", status: int = 200) -> None:
-        self._send_bytes(body.encode("utf-8"), content_type, status)
+    def _send(
+        self,
+        body: str,
+        content_type: str = "text/html; charset=utf-8",
+        status: int = 200,
+        *,
+        frame: bool = True,
+    ) -> None:
+        self._send_bytes(body.encode("utf-8"), content_type, status, frame=frame)
 
-    def _send_bytes(self, data: bytes, content_type: str, status: int = 200, cache: str = "no-store") -> None:
+    def _send_bytes(
+        self,
+        data: bytes,
+        content_type: str,
+        status: int = 200,
+        cache: str = "no-store",
+        *,
+        frame: bool = True,
+    ) -> None:
+        """Send one response. ``frame=False`` forbids showing it inside another site's frame."""
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache)
+        if not frame:
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(data)
 
-    def _page(self, title: str, body: str, status: int = 200, refresh_s: int = REFRESH_S) -> None:
+    def _page(
+        self, title: str, body: str, status: int = 200, refresh_s: int = REFRESH_S, *, frame: bool = True
+    ) -> None:
         self._send(
             page(
                 title,
@@ -1046,16 +1146,18 @@ class Handler(BaseHTTPRequestHandler):
                 **self._chrome(),
             ),
             status=status,
+            frame=frame,
         )
 
     def _chrome(self) -> dict[str, Any]:
         """Nav links and the health strip; an unreadable cron file leaves them empty rather than failing the page."""
+        pages = self.ui.pages()
         try:
             jobs = self.ui.jobs()
         except ToolError:
-            return {}
+            return {"pages": pages}
         strip = health_strip(jobs, self.ui.store, self.ui.running, local_now())
-        return {"views": self.ui.views(jobs), "strip": strip}
+        return {"views": self.ui.views(jobs), "pages": pages, "strip": strip}
 
     def _json(self, payload: object, status: int = 200) -> None:
         self._send(to_json(payload, compact=True), "application/json", status)
@@ -1135,6 +1237,8 @@ class Handler(BaseHTTPRequestHandler):
                 title, view = found
                 runs = [record for _, record in ui.store.entries(job.name, job.keep)]
                 self._page(title, view(job.name, runs, now, {k: v[0] for k, v in query.items() if v}))
+            elif m := _PAGE.match(path):
+                self._tool_page(m.group(1), {k: v[0] for k, v in query.items() if v})
             elif m := _RUN.match(path):
                 record = ui.store.get(m.group(1), m.group(2))
                 if record is None:
@@ -1191,8 +1295,54 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         return True
 
+    def _local_only(self, tool: str, *, post: bool) -> bool:
+        """True for a request from this machine; anything else is answered 403 and the tool is not called."""
+        port = self.ui.server_address[1]
+        if local_request(dict(self.headers.items()), str(self.client_address[0]), port, post=post):
+            return True
+        where = f"http://localhost:{port}/page/{tool}"
+        why = f"This page changes settings, so it only answers this machine. Open it at {where}."
+        forbidden = f"<h1>Forbidden</h1><p>{esc(why)}</p>"
+        self._page("forbidden", forbidden, status=HTTPStatus.FORBIDDEN, frame=False)
+        return False
+
+    def _tool_page(self, tool: str, query: Mapping[str, str]) -> None:
+        """A tool's own page, with the notice its last save left shown once above it."""
+        if not self._local_only(tool, post=False):
+            return
+        found = self.ui.page_for(tool)
+        if found is None:
+            return self._not_found(f"{tool} has no page")
+        title, render, _ = found
+        text, failed = self.ui.page_notices.pop(tool, ("", False))
+        notice = f'<p class="{"error" if failed else "summary"}">{esc(text)}</p>' if text else ""
+        # A framed page could be clicked through by another site, and that click would carry our Origin.
+        self._page(title, notice + render(query), frame=False)
+
+    def _tool_page_save(self, tool: str) -> None:
+        """Hand a form to the tool's submit(); its answer, or its ToolError, becomes the page's notice."""
+        if not self._local_only(tool, post=True):
+            return
+        found = self.ui.page_for(tool)
+        if found is None:
+            return self._not_found(f"{tool} has no page")
+        raw = self.headers.get("Content-Length") or "0"
+        if not raw.isdigit() or int(raw) > MAX_FORM_BYTES:
+            self.rfile.read(min(int(raw), 16 * MAX_FORM_BYTES) if raw.isdigit() else 0)
+            too_large = "<h1>Too large</h1><p>That form is too large.</p>"
+            return self._page("too large", too_large, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE, frame=False)
+        try:
+            self.ui.page_notices[tool] = (found[2](self._form()), False)
+        except ToolError as exc:
+            self.ui.page_notices[tool] = (str(exc), True)
+        self.send_response(HTTPStatus.SEE_OTHER)
+        self.send_header("Location", f"/page/{tool}")
+        self.end_headers()
+
     def do_POST(self) -> None:
         path = urlsplit(self.path).path.rstrip("/") or "/"
+        if m := _PAGE.match(path):
+            return self._tool_page_save(m.group(1))
         if self._tunnel_action(path):
             return
         if m := _RUN_NOW.match(path):

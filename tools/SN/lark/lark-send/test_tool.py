@@ -1,0 +1,293 @@
+from __future__ import annotations
+
+import importlib
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from shed import ToolContext, ToolError
+from shed.registry import load_tool, load_tool_module
+
+module = load_tool_module("lark-send")
+login = load_tool_module("lark-login")
+lark = importlib.import_module(f"{load_tool_module('lark-approval').__package__}.lark_client")
+TOOL = load_tool("lark-send")
+
+TWO_CHATS = (
+    '[send]\ndefault = "Owner and bot"\n\n'
+    '[[send.chats]]\nname = "Owner and bot"\nchat_id = "oc_private"\n\n'
+    '[[send.chats]]\nname = "Team Alpha"\nchat_id = "oc_team"\n'
+)
+LIST_ONLY = "The send list has: Owner and bot, Team Alpha"
+
+
+class FakeBot:
+    """Stands in for the personal bot's client: records each post and answers or raises."""
+
+    def __init__(self) -> None:
+        self.posts: list[tuple[str, dict[str, Any]]] = []
+        self.answer: Any = {"code": 0, "data": {"message_id": "om_sent"}}
+        self.built: list[tuple[str, str]] = []
+
+    def make_client(self, app_id: str, app_secret: str) -> FakeBot:
+        self.built.append((app_id, app_secret))
+        return self
+
+    def post(self, path: str, json: dict[str, Any] | None = None) -> Any:
+        self.posts.append((path, json or {}))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    def close(self) -> None:
+        pass
+
+
+@pytest.fixture
+def bot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeBot:
+    """A send list file to fill, the personal bot's env file, and another app in the process environment."""
+    fake = FakeBot()
+    monkeypatch.setenv("SHED_LARK_SETTINGS", str(tmp_path / "lark.toml"))
+    env_file = tmp_path / "lark-personal.env"
+    env_file.write_text("LARK_APP_ID=cli_app\nLARK_APP_SECRET=APP-SECRET\n")
+    monkeypatch.setattr(login, "ENV_FILE", env_file)
+    monkeypatch.setenv("LARK_APP_ID", "cli_other_app")
+    monkeypatch.setenv("LARK_APP_SECRET", "OTHER-SECRET")
+    monkeypatch.setattr(module, "make_client", fake.make_client)
+    return fake
+
+
+def configure(tmp_path: Path, text: str = TWO_CHATS) -> None:
+    (tmp_path / "lark.toml").write_text(text, encoding="utf-8")
+
+
+def send(**flags: Any) -> tuple[Any, str, list[str]]:
+    logs: list[str] = []
+    result = TOOL.run(TOOL.input(**flags), ToolContext(cwd=Path.cwd(), log=logs.append))
+    assert TOOL.render is not None
+    return result, TOOL.render(result), logs
+
+
+def refused(**flags: Any) -> str:
+    with pytest.raises(ToolError) as caught:
+        send(**flags)
+    return str(caught.value)
+
+
+@pytest.mark.parametrize("text", [None, '[inbox]\nkeywords = ["bdo"]\n', "[send]\nchats = []\n"])
+def test_with_nothing_on_the_send_list_nothing_is_sent(
+    bot: FakeBot, tmp_path: Path, text: str | None
+) -> None:
+    if text is not None:
+        configure(tmp_path, text)
+    assert refused(text="hello") == (
+        "Nothing is configured to send to, so Lark is read-only. "
+        'Allow a chat on the dashboard\'s "Lark sending" page'
+    )
+    assert (bot.built, bot.posts) == ([], [])
+
+
+@pytest.mark.parametrize("to", ["Nowhere", "oc_team", "oc_other", "someone@example.com", "ou_3c38owner"])
+def test_a_destination_that_is_not_a_name_on_the_send_list_is_refused(
+    bot: FakeBot, tmp_path: Path, to: str
+) -> None:
+    configure(tmp_path)
+    assert refused(text="hello", to=to) == f'"{to}" is not on the send list, so nothing was sent. {LIST_ONLY}'
+    assert (bot.built, bot.posts) == ([], [])
+
+
+def test_without_a_default_the_destination_must_be_named(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path, TWO_CHATS.replace('default = "Owner and bot"\n', ""))
+    assert refused(text="hello") == (
+        "No default send chat is set. Pass --to with one of: Owner and bot, Team Alpha, "
+        'or pick a default on the dashboard\'s "Lark sending" page'
+    )
+    assert bot.posts == []
+
+
+@pytest.mark.parametrize("text", ["", "  \n\t "])
+def test_an_empty_text_is_refused(bot: FakeBot, tmp_path: Path, text: str) -> None:
+    configure(tmp_path)
+    assert refused(text=text) == "Nothing to send: the text is empty"
+    assert bot.posts == []
+
+
+def test_a_dry_run_shows_the_destination_and_text_without_credentials_or_a_call(
+    bot: FakeBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure(tmp_path)
+    monkeypatch.setattr(login, "ENV_FILE", tmp_path / "absent.env")
+    result, text, _ = send(text="  build finished  ", to="team alpha", dry_run=True)
+    assert (result.sent, result.dry_run, result.to, result.chat_id) == (False, True, "Team Alpha", "oc_team")
+    assert (result.text, result.characters, result.cut, result.message_id) == ("build finished", 14, 0, None)
+    assert text == "Dry run, nothing sent. Would send 14 characters to Team Alpha:\nbuild finished\n"
+    assert (bot.built, bot.posts) == ([], [])
+
+
+def test_a_long_text_is_cut_and_says_how_much(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    result, text, _ = send(text="x" * 4500, dry_run=True)
+    assert (result.characters, result.cut, result.to) == (4000, 500, "Owner and bot")
+    assert result.text == "x" * 4000 + "\n[cut: 500 more characters]"
+    assert text.startswith("Dry run, nothing sent. Would send 4000 characters to Owner and bot:\n")
+
+
+def test_the_registry_loads_the_tool_with_a_description_on_every_input() -> None:
+    assert TOOL.name == "lark-send"
+    assert all(field.description for field in TOOL.input.model_fields.values())
+
+
+SEND = "/im/v1/messages?receive_id_type=chat_id"
+MENTION = 'ping <at user_id="all"></at> and <at user_id="ou_1">Tom</at>'
+
+
+def posted(bot: FakeBot) -> tuple[str, str, dict[str, Any]]:
+    """(chat id, message type, parsed content) of the one message the personal bot was asked to post."""
+    assert [path for path, _ in bot.posts] == [SEND]
+    body = bot.posts[0][1]
+    assert set(body) == {"receive_id", "msg_type", "content"}
+    return body["receive_id"], body["msg_type"], json.loads(body["content"])
+
+
+def test_a_message_goes_to_the_default_chat_as_one_plain_text_element(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    result, text, logs = send(text="hello")
+    assert posted(bot) == (
+        "oc_private",
+        "post",
+        {"en_us": {"title": "", "content": [[{"tag": "text", "text": "hello", "un_escape": True}]]}},
+    )
+    assert (result.sent, result.to, result.chat_id, result.message_id) == (
+        True,
+        "Owner and bot",
+        "oc_private",
+        "om_sent",
+    )
+    assert text == "Sent to Owner and bot: 5 characters.\n"
+    assert logs == ["# sent to Owner and bot"]
+
+
+def test_a_named_chat_on_the_send_list_is_found_whatever_the_letter_case(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    result, _, _ = send(text="deployed", to="team alpha")
+    assert posted(bot)[0] == "oc_team"
+    assert result.to == "Team Alpha"
+
+
+def test_mention_markup_is_sent_as_plain_characters(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    send(text=MENTION)
+    elements = [element for paragraph in posted(bot)[2]["en_us"]["content"] for element in paragraph]
+    escaped = 'ping &lt;at user_id="all"&gt;&lt;/at&gt; and &lt;at user_id="ou_1"&gt;Tom&lt;/at&gt;'
+    assert elements == [{"tag": "text", "text": escaped, "un_escape": True}]
+    assert "<at" not in bot.posts[0][1]["content"]
+
+
+def test_a_title_is_sent_and_a_long_one_is_cut(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    send(text="body", title="  Build failed  ")
+    assert posted(bot)[2]["en_us"]["title"] == "Build failed"
+    bot.posts.clear()
+    send(text="body", title="t" * 130)
+    assert posted(bot)[2]["en_us"]["title"] == "t" * 100
+
+
+def test_a_cut_text_is_sent_with_its_cut_line(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    result, text, _ = send(text="y" * 4001)
+    assert posted(bot)[2]["en_us"]["content"] == [
+        [{"tag": "text", "text": "y" * 4000 + "\n[cut: 1 more characters]", "un_escape": True}]
+    ]
+    assert (result.sent, result.cut) == (True, 1)
+    assert text == "Sent to Owner and bot: 4000 characters. 1 more were cut.\n"
+
+
+def test_a_refusal_for_a_missing_permission_names_the_one_to_enable(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    bot.answer = lark.LarkError(f"POST {SEND} failed: code=99991672 msg=Access denied")
+    assert refused(text="hello") == (
+        f"Lark refused the message to Owner and bot (POST {SEND} failed: code=99991672 msg=Access denied)"
+        "; enable im:message:send_as_bot on the personal bot and publish a version"
+    )
+    bot.answer = lark.LarkError(f"POST {SEND} failed: code=230002 msg=Bot is not in the chat")
+    assert refused(text="hello") == (
+        f"Lark refused the message to Owner and bot (POST {SEND} failed: code=230002 "
+        "msg=Bot is not in the chat)"
+    )
+
+
+def test_an_unreachable_lark_says_the_message_may_or_may_not_have_arrived(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    bot.answer = httpx.ReadTimeout("slow")
+    assert refused(text="hello") == (
+        "Cannot reach Lark to send the message (ReadTimeout); it may or may not have been delivered"
+    )
+
+
+def test_the_personal_bots_credentials_are_read_from_its_file_only(
+    bot: FakeBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure(tmp_path)
+    send(text="hello")
+    assert bot.built == [("cli_app", "APP-SECRET")]
+    assert (os.environ["LARK_APP_ID"], os.environ["LARK_APP_SECRET"]) == ("cli_other_app", "OTHER-SECRET")
+    other = tmp_path / "other.env"
+    other.write_text("LARK_APP_ID=cli_given\nLARK_APP_SECRET=GIVEN-SECRET\n")
+    send(text="hello", env_file=str(other))
+    assert bot.built[-1] == ("cli_given", "GIVEN-SECRET")
+    monkeypatch.setattr(login, "ENV_FILE", tmp_path / "absent.env")
+    assert refused(text="hello").startswith("Missing LARK_APP_ID or LARK_APP_SECRET in ")
+    assert len(bot.posts) == 2
+
+
+def test_no_secret_reaches_the_result_the_text_the_log_or_an_error(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    result, text, logs = send(text="hello", title="note")
+    shown = result.model_dump_json() + text + "\n".join(logs)
+    bot.answer = lark.LarkError(f"POST {SEND} failed: code=99991672 msg=Access denied")
+    shown += refused(text="hello")
+    bot.answer = httpx.ConnectError("no route")
+    shown += refused(text="hello")
+    assert "APP-SECRET" not in shown and "OTHER-SECRET" not in shown
+
+
+def test_mention_markup_in_a_title_stays_plain_characters_too(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    send(text="body", title=MENTION)
+    assert posted(bot)[2]["en_us"] == {
+        "title": MENTION,
+        "content": [[{"tag": "text", "text": "body", "un_escape": True}]],
+    }
+
+
+def test_a_dry_run_shows_the_title_that_would_be_sent(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    result, text, _ = send(text="body", title="  Build failed  ", dry_run=True)
+    assert result.title == "Build failed"
+    assert text == (
+        "Dry run, nothing sent. Would send 4 characters to Owner and bot:\nTitle: Build failed\nbody\n"
+    )
+    assert bot.posts == []
+
+
+def test_angle_brackets_and_ampersands_reach_lark_escaped_and_come_back_as_typed(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    result, text, _ = send(text="if a < b && c > d: <b>done</b>")
+    element = posted(bot)[2]["en_us"]["content"][0][0]
+    assert element == {
+        "tag": "text",
+        "text": "if a &lt; b &amp;&amp; c &gt; d: &lt;b&gt;done&lt;/b&gt;",
+        "un_escape": True,
+    }
+    assert (result.text, result.characters) == ("if a < b && c > d: <b>done</b>", 30)
+    assert text == "Sent to Owner and bot: 30 characters.\n"

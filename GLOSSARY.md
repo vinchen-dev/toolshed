@@ -51,17 +51,21 @@ The recorded list of mentions, each pending or answered, together with the keywo
 _Avoid_: mentions inbox, notifications, feed, queue
 
 **Private group**:
-The Lark group whose only members are the owner and the personal bot, and the place the personal bot posts to by default.
+A Lark group whose only members are the owner and the personal bot.
 _Avoid_: bot DM, notification channel, my chat
 
+**Send list**:
+The chats the owner has allowed the personal bot to post to. The personal bot posts to a chat on the send list and nowhere else, and with an empty send list it posts nowhere.
+_Avoid_: allow-list, whitelist, allow-listed chats, targets
+
+**Default chat**:
+The one chat on the send list that receives a message sent without naming a chat. There may be none, and then every message must name its chat.
+_Avoid_: private group (a kind of chat, not a setting), main chat, home chat
+
 **Digest**:
-A message the personal bot posts to the private group that lists the pending mentions.
+A message the personal bot posts to the default chat that lists the pending mentions.
 _Avoid_: summary, report, reminder
 
 **Job alert**:
-A message the personal bot posts to the private group because a scheduled job is failing, or because a job's result flags something for the owner's attention.
+A message the personal bot posts to the default chat because a scheduled job is failing, or because a job's result flags something for the owner's attention.
 _Avoid_: notification, push, warning
-
-**Allow-listed chat**:
-A chat other than the private group that the owner has named in their configuration as one the personal bot may post to. The personal bot posts to the private group and to allow-listed chats, and nowhere else.
-_Avoid_: whitelist, target, channel

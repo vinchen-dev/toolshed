@@ -20,6 +20,7 @@ from shed.ui import (
     UIServer,
     ago,
     fmt_scalar,
+    local_request,
     page,
     plain,
     render_data,
@@ -487,3 +488,179 @@ def test_an_unreachable_tunnel_row_says_the_mac_slept_and_shows_cloudflareds_err
     assert "the Mac was asleep for 14 min, between 12:47 and 13:01" in html
     assert "cloudflared: Register tunnel error from server side error=&quot;Unauthorized&quot;" in html
     assert 'action="/tunnels/5a4f1bd6/restart"' in html
+
+
+PAGE_MODULE = (
+    "from pathlib import Path\n"
+    "from shed import ToolError\n"
+    "TITLE = 'Echo settings'\n"
+    "SAVED = Path(__file__).with_name('saved.txt')\n"
+    "def page(query):\n"
+    "    if query.get('fail'):\n"
+    "        raise ToolError('the page could not be built')\n"
+    "    saved = SAVED.read_text() if SAVED.exists() else 'nothing'\n"
+    "    return '<h1>Echo settings</h1><p>saved: ' + saved + '</p>'\n"
+    "def submit(form):\n"
+    "    if form.get('value') == 'bad':\n"
+    "        raise ToolError('that value is refused')\n"
+    "    SAVED.write_text(form.get('value', ''))\n"
+    "    return 'saved ' + form.get('value', '')\n"
+)
+FORWARDED = (
+    "Forwarded",
+    "X-Forwarded-For",
+    "X-Forwarded-Host",
+    "X-Forwarded-Proto",
+    "X-Real-Ip",
+    "True-Client-Ip",
+    "Cf-Connecting-Ip",
+    "Cf-Ray",
+    "Cf-Visitor",
+    "Cdn-Loop",
+)
+
+
+def ask(
+    url: str, *, data: dict[str, str] | None = None, extra: dict[str, str] | None = None, **headers: str
+) -> tuple[int, str, str]:
+    """One request with chosen headers: (status, body, Location). A dict as ``data`` makes it a form POST."""
+    body = urllib.parse.urlencode(data).encode() if data is not None else None
+    req = urllib.request.Request(url, data=body, method="POST" if data is not None else "GET")
+    for name, value in {**headers, **(extra or {})}.items():
+        req.add_header(name, value)
+    try:
+        with urllib.request.build_opener(_NoRedirect()).open(req, timeout=5) as resp:
+            return resp.status, resp.read().decode(), resp.headers.get("Location", "")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode(), exc.headers.get("Location", "")
+
+
+@pytest.fixture
+def paged(server: UIServer, tmp_path: Path) -> tuple[str, Path]:
+    """The dashboard with a settings page beside its scaffolded tool: (base url, the file a save writes)."""
+    folder = tmp_path / "tools" / "echo-x"
+    (folder / "page.py").write_text(PAGE_MODULE)
+    server._pages.clear()
+    return server.url(), folder / "saved.txt"
+
+
+def test_a_tool_with_a_page_gets_a_nav_link_and_its_own_route(server: UIServer, tmp_path: Path) -> None:
+    base = server.url()
+    assert get(f"{base}/page/echo-x")[0] == 404 and get(f"{base}/page/nope")[0] == 404
+    (tmp_path / "tools" / "echo-x" / "page.py").write_text(PAGE_MODULE)
+    server._pages.clear()
+    status, body = get(f"{base}/page/echo-x")
+    assert status == 200 and "<p>saved: nothing</p>" in body
+    assert '<a href="/page/echo-x">Echo settings</a>' in body
+    assert '<a href="/page/echo-x">Echo settings</a>' in get(f"{base}/")[1]  # nav link on every page
+    assert get(f"{base}/page/nope")[0] == 404
+
+
+def test_saving_on_a_tool_page_calls_the_tool_and_shows_its_notice_once(paged: tuple[str, Path]) -> None:
+    base, saved = paged
+    status, _, location = ask(f"{base}/page/echo-x", data={"value": "hello"}, Origin=base)
+    assert (status, location, saved.read_text()) == (303, "/page/echo-x", "hello")
+    first = get(f"{base}/page/echo-x")[1]
+    assert '<p class="summary">saved hello</p>' in first and "<p>saved: hello</p>" in first
+    assert "saved hello</p>" not in get(f"{base}/page/echo-x")[1]
+
+
+@pytest.mark.parametrize("origin", [None, "http://evil.example", "null", "https://127.0.0.1:1"])
+def test_a_save_from_another_site_or_with_no_origin_is_refused(
+    paged: tuple[str, Path], server: UIServer, origin: str | None
+) -> None:
+    base, saved = paged
+    headers = {"Origin": origin} if origin else {}
+    status, body, _ = ask(f"{base}/page/echo-x", data={"value": "forged"}, extra=headers)
+    port = server.server_address[1]
+    assert status == 403 and not saved.exists()
+    assert (
+        "This page changes settings, so it only answers this machine. "
+        f"Open it at http://localhost:{port}/page/echo-x." in body
+    )
+
+
+def test_a_request_addressed_to_another_host_or_port_is_refused(
+    paged: tuple[str, Path], server: UIServer
+) -> None:
+    base, saved = paged
+    port = server.server_address[1]
+    for host in (f"shed.example.com:{port}", "shed.trycloudflare.com", "127.0.0.1:1", "127.0.0.1"):
+        assert ask(f"{base}/page/echo-x", Host=host)[0] == 403
+        forged = ask(f"{base}/page/echo-x", data={"value": "x"}, Host=host, Origin=f"http://{host}")
+        assert forged[0] == 403
+    assert not saved.exists()
+    assert ask(f"{base}/page/echo-x", Host=f"localhost:{port}")[0] == 200
+
+
+@pytest.mark.parametrize("header", FORWARDED)
+def test_a_request_that_came_through_a_proxy_or_tunnel_is_refused(
+    paged: tuple[str, Path], header: str
+) -> None:
+    base, saved = paged
+    assert ask(f"{base}/page/echo-x", extra={header: "203.0.113.7"})[0] == 403
+    assert (
+        ask(f"{base}/page/echo-x", data={"value": "x"}, Origin=base, extra={header: "203.0.113.7"})[0] == 403
+    )
+    assert not saved.exists()
+
+
+def test_an_oversized_form_is_refused_before_the_tool_sees_it(paged: tuple[str, Path]) -> None:
+    base, saved = paged
+    status, body, _ = ask(f"{base}/page/echo-x", data={"value": "x" * 70_000}, Origin=base)
+    assert status == 413 and "That form is too large." in body
+    assert not saved.exists()
+
+
+def test_a_refused_save_becomes_the_notice_and_a_failing_page_is_the_error_page(
+    paged: tuple[str, Path],
+) -> None:
+    base, saved = paged
+    status, _, location = ask(f"{base}/page/echo-x", data={"value": "bad"}, Origin=base)
+    assert (status, location) == (303, "/page/echo-x") and not saved.exists()
+    assert '<p class="error">that value is refused</p>' in get(f"{base}/page/echo-x")[1]
+    status, body = get(f"{base}/page/echo-x?fail=1")
+    assert status == 500 and "the page could not be built" in body
+
+
+def test_only_a_request_from_this_machine_counts_as_local() -> None:
+    good = {"Host": "127.0.0.1:8765", "Origin": "http://127.0.0.1:8765"}
+    assert local_request(good, "127.0.0.1", 8765, post=True)
+    assert local_request({"host": "LOCALHOST:8765"}, "::1", 8765, post=False)
+    assert local_request({"Host": "[::1]:8765"}, "127.0.0.1", 8765, post=False)
+    assert not local_request(good, "192.168.1.20", 8765, post=True)
+    assert not local_request(good, "not-an-address", 8765, post=True)
+    assert not local_request({"Host": "127.0.0.1:8765"}, "127.0.0.1", 8765, post=True)
+    assert not local_request({}, "127.0.0.1", 8765, post=False)
+    assert not local_request({**good, "cf-ray": "8f1"}, "127.0.0.1", 8765, post=False)
+
+
+def test_a_tool_page_cannot_be_shown_inside_another_sites_frame(paged: tuple[str, Path]) -> None:
+    base, _ = paged
+    seen: list[int] = []
+    too_large = urllib.parse.urlencode({"value": "x" * 70_000}).encode()
+    for request in (
+        urllib.request.Request(f"{base}/page/echo-x"),
+        urllib.request.Request(f"{base}/page/echo-x", headers={"Host": "elsewhere.example"}),
+        urllib.request.Request(f"{base}/page/echo-x", data=too_large, headers={"Origin": base}),
+    ):
+        try:
+            with urllib.request.urlopen(request, timeout=5) as resp:
+                status, headers = resp.status, resp.headers
+        except urllib.error.HTTPError as exc:
+            status, headers = exc.code, exc.headers
+        seen.append(status)
+        assert headers["X-Frame-Options"] == "DENY"
+        assert headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+    assert seen == [200, 403, 413]
+
+
+def test_a_page_is_not_refreshed_while_a_field_on_it_is_being_typed_in(server: UIServer) -> None:
+    script = get(f"{server.url()}/tunnels")[1]
+    assert "function typing()" in script and "INPUT|TEXTAREA|SELECT" in script
+    assert script.index("if (typing()) return;") < script.index("const r = await fetch(location.pathname")
+    # The cursor can enter a field while the page is fetched, so it is checked again once it has arrived.
+    again = script.find("if (typing()) return;", script.index("parseFromString(await r.text()"))
+    assert again != -1
+    assert again < script.index("stamp = d.getElementById('main')")
+    assert again < script.index("document.getElementById('main').innerHTML =")

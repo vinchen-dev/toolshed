@@ -72,7 +72,7 @@ Limits apply to new and changed code. Touching an oversized legacy file means no
 - Must: Add or update tests for every change in behavior. <!-- src: default -->
 - Must: Every bug fix includes a test that fails without the fix. <!-- src: default -->
 - Must: A tool test loads the tool through `shed.registry` (`load_tool`, and `load_tool_module` for its module) and drives `run()` with a stub `ToolContext`. <!-- src: AGENTS.md; code 31/31 tool test files -->
-- Must: Tests run offline: no network, no real home folder, no real credentials, no browser. Replace the tool's seam with `monkeypatch`, use `tmp_path`, and point state at temporary folders with the environment overrides (`SHED_CRON_FILE`, `SHED_STATE_DIR`, `SHED_SKILLS_DIR`, `SHED_BROWSER_DIR`, `SHED_LARK_SESSION`, `CLAUDE_PROJECTS_DIR`). <!-- src: AGENTS.md; code 91 monkeypatch sites -->
+- Must: Tests run offline: no network, no real home folder, no real credentials, no browser. Replace the tool's seam with `monkeypatch`, use `tmp_path`, and point state at temporary folders with the environment overrides (`SHED_CRON_FILE`, `SHED_STATE_DIR`, `SHED_SKILLS_DIR`, `SHED_BROWSER_DIR`, `SHED_LARK_SESSION`, `SHED_LARK_SETTINGS`, `CLAUDE_PROJECTS_DIR`). <!-- src: AGENTS.md; code 91 monkeypatch sites -->
 - Must: Tests are deterministic. Time comes from the tool's own seam (a `now` argument or a patched `now_manila`), never the real clock. <!-- src: default; code 5 files patch now_manila -->
 - Must: Host tests pass with every optional group folder deleted. <!-- src: AGENTS.md -->
 - Prefer: Assert on returned data and rendered text, not on how a helper parsed or classified something. <!-- src: docs/DESIGN.md section 8 -->
@@ -95,6 +95,8 @@ Expected scale: one developer on one Mac. The dashboard is a localhost viewer, n
 - Must: Don't log, return or record secrets or tokens. A tool that returns log lines or other free text cuts or withholds lines that carry credentials. <!-- src: code (log-watch redaction, error-trace withheld lines) -->
 - Must: The research tools never sign in on the user's behalf, never store or type a password, and never use a logged-in profile from a scheduled job. <!-- src: AGENTS.md -->
 - Must: The dashboard binds to localhost only. <!-- src: docs/DESIGN.md section 10 -->
+- Must: A tool page (`page.py`), and any new dashboard route that saves a setting, answers this machine only through `local_request` in `src/shed/ui.py`: a loopback peer, a localhost `Host`, no forwarding header, and the dashboard's own `Origin` on a save. The page and its 403 and 413 answers also forbid framing by another site (`frame=False`), since a click inside a framed page would carry that `Origin`. The run-now and tunnels routes predate this rule. <!-- src: docs/DESIGN.md section 10 -->
+- Must: Nothing posts a message to Lark except `lark-send`, and only to a chat on the send list in `~/.config/shed/lark.toml`. Anything else that needs to post a message goes through `lark-send`, and nothing takes a chat id as a destination. <!-- src: docs/DESIGN.md section 18 -->
 
 ## Comments and documentation
 

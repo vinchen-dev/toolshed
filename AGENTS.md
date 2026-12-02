@@ -31,6 +31,7 @@ Design decisions and their reasons: `docs/DESIGN.md`. Usage and conventions: `RE
 4. `run(params, ctx)` returns data (pydantic models are ideal). It never prints; progress goes through `ctx.log()`.
 5. Add or update `test_tool.py` beside it, loading the tool with `shed.registry.load_tool`.
 6. Optional: `view.py` with `TITLE` and `view(job, runs, now, query) -> str` (HTML body) gives every job of that tool its own dashboard page at `/view/<job>`, linked from the nav. `agent-watch` and `bdo-incidents` have one.
+7. Optional: `page.py` with `TITLE`, `page(query) -> str` and `submit(form) -> str` gives the tool a dashboard page of its own at `/page/<tool>`, linked from the nav, that needs no job and can save a setting. The dashboard serves it to this machine only. `lark-send` has one.
 
 ## Adding or changing a skill
 
@@ -56,6 +57,7 @@ Design decisions and their reasons: `docs/DESIGN.md`. Usage and conventions: `RE
 - The research tools (`product-search`, `social-search`, `browser-fetch`) are anonymous by default. Platforms that need a login are skipped unless the run has `--use-login`; never add that flag to a scheduled job, never try to sign in on the user's behalf, and when a note says "no saved session" tell the user to run `shed browser-fetch --login <site>` themselves.
 - The SLS tools (`sls-logs`, `error-trace`, `deployed-version`, `bdo-incidents`) need the session `shed sls-login` saves. When one says the SLS sign-in is missing or expired, ask the user to run `shed sls-login` (it opens a browser window where they sign in), then rerun; never add `sls-login` to a scheduled job.
 - The tools that read Lark as the owner (`lark-app-access --user` so far) need the session `shed lark-login` saves. When one says there is no Lark sign-in yet or that the Lark sign-in ended, ask the user to run `shed lark-login` (it opens their own browser, where they approve the sign-in), then rerun; never add `lark-login` to a scheduled job and never try to complete the sign-in on the user's behalf.
+- `lark-send` is the only way to post a message to Lark, and it only reaches a chat on the owner's send list. Name a destination by its name on the list (`--to`), never by a chat id. Never add a chat to the send list and never edit `~/.config/shed/lark.toml` yourself: when a send is refused because nothing, or not that chat, is on the list, tell the user to open the dashboard's "Lark sending" page.
 - Before pulling live data for a topic a cron job already covers, read `shed runs <job> --last` (or the `job-result` MCP tool).
 
 ## Protected paths
