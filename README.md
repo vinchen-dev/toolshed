@@ -176,13 +176,27 @@ Current groups:
 |---|---|---|
 | `core` | api-call, git-context, log-watch, branch-diff, version-stamp, npm-deps-check, agent-watch | every project, every device |
 | `core/database` | mongo-query, mongo-index-diff, redis-get | any machine with a database profile in `~/.config/mongo.toml` or `~/.config/redis.toml` |
-| `agent` | session-stats, transcript-digest, graph-query, vault-recall | any machine with Claude Code transcripts, a graphify graph or the Obsidian vault |
+| `agent` | session-stats, transcript-digest, graph-query | any machine with Claude Code transcripts or a graphify graph |
+| `vault` | vault-projects, vault-recall, vault-open, vault-add, vault-mark, vault-init, vault-bump, vault-check, vault-status, vault-hook | any machine that keeps the Obsidian vault (`~/Obsidian/Claude`, or wherever `SHED_VAULT_DIR` points) |
 | `SN` | sls-login, sls-logs, sls-csv, deployed-version, error-trace, meegle-search, meegle-item | the work machine; `sls-login` needs Playwright's Chromium |
 | `SN/lark` | lark-approval, lark-attachments, lark-doc, lark-files, lark-bitable, lark-app-access, lark-login, lark-send | the work machine (also finance-ai, through `--env-file`) |
 | `SN/autorunner` | bdo-incidents (+ `jobs` for its scheduled runs) | the work machine |
 | `research` | product-search, social-search, browser-fetch | any machine that wants marketplace and social research; needs Playwright's Chromium |
 
 Credentials are per machine as well and never in the repo: `~/.config/lark.env`, `~/.config/lark-personal.env`, `~/.config/aliyun-sls.env`, `~/.config/api-call.toml`. `SHED_SKILLS_DIR` points the skills commands at another folder (the tests use it).
+
+### The Obsidian vault
+
+The `vault` group reads, writes and checks the Obsidian vault that gives agents memory across sessions. The vault itself is a folder of notes outside this repo (`~/Obsidian/Claude` by default). Everything else ships here: the tools in `tools/vault/`, six `obsidian-*` skills in `skills/vault/`, and the standard docs in `docs/vault/`. Start with `docs/vault/README.md`; `docs/vault/How to Setup.md` holds the one prompt that sets up a machine and wires a project.
+
+```sh
+shed vault-projects                              # where the vault is, and its projects
+shed vault-recall --query "gcash split error"    # ranked note hooks for the current folder's project
+shed vault-open --slug <slug>                    # the one note
+shed vault-status                                # docs, project wiring, linked skills, directives
+```
+
+A vault kept somewhere else is named once in `~/.config/shed/vault.env` as `SHED_VAULT_DIR=<path>`, which the terminal, the MCP servers and scheduled jobs all read; `--vault` points a single run at another one, and the tests set the variable. The library the ten tools share lives in `tools/vault/vault-recall/`.
 
 ### Meegle setup
 
@@ -334,11 +348,12 @@ src/shed/cron.py     jobs, run records, due logic, the launchd agent (`shed cron
 src/shed/ui.py       the localhost dashboard and JSON API (`shed ui`)
 src/shed/lib/        shared helpers: sh(), ToolError, result rendering
 tools/<group>/<name>/  one folder per tool: tool.py + test_tool.py + whatever it needs; the group folder
-                     (core, SN, SN/lark, agent, ...) is what `shed mcp --group` serves and can be left out
+                     (core, SN, SN/lark, agent, vault, ...) is what `shed mcp --group` serves and can be left out
 tools/_template/     starting point copied by `shed new`
 skills/<group>/<name>/  SKILL.md only: prose for Claude Code around a tool, linked into ~/.claude/skills
 tests/               host tests (args, CLI, MCP, scaffold)
 docs/DESIGN.md       the decisions behind all of this
+docs/vault/          the Obsidian vault's standard docs: format, version registry, setup runbook
 ```
 
 ## Commands

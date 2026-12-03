@@ -21,7 +21,7 @@ All three log to the same SLS logstores: `--env qat` and `--env prod`. If the us
 
 Do the steps in order and stop early only when a step settles the question.
 
-1. **Vault first.** `shed vault-recall --project <vault project> --query "<error words>" --type investigations`, then the same without `--type` if nothing matches. If a hook matches, open that one note with `--open <slug>` before anything else: it may already hold the root cause. Say in the report whether a past note matched.
+1. **Vault first.** `shed vault-recall --project <vault project> --query "<error words>" --type investigations`, then the same without `--type` if nothing matches. If a hook matches, open that one note with `shed vault-open --project <vault project> --slug <slug>` before anything else: it may already hold the root cause. Say in the report whether a past note matched.
 2. **What is deployed.** `shed deployed-version --env <env> --repo <repo>` for PMS, so the code you read is the code that ran. A `MIXED` line means a rollout was in progress, which is itself a suspect. For the other two projects compare the time of the error with `git log` dates instead.
 3. **Logs: the timeline.** `shed error-trace --match "<exact error text or trace id>" --env <env> [--container <name>] --hours 24`. Read, in this order: first seen (did it start with a deploy?), the count per hour (constant, a burst, or periodic like a scheduler), the containers, the signatures, the code frames.
    - Repeat `--match` to require several texts at once, for example a trace id and a message.
