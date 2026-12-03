@@ -20,6 +20,7 @@ TOOLS = (
     "vault-open",
     "vault-projects",
     "vault-recall",
+    "vault-setup",
     "vault-status",
 )
 
@@ -49,7 +50,7 @@ def test_skills_and_directives_are_reported_for_each_agent_present(vault: Any) -
     claude = vault.home / ".claude" / "skills"
     claude.mkdir(parents=True)
     (claude / "obsidian-audit").symlink_to(
-        vault.skills / "vault" / "obsidian-audit", target_is_directory=True
+        vault.skills / "core" / "vault" / "obsidian-audit", target_is_directory=True
     )
     (claude / "obsidian-recall").mkdir()
     (vault.home / ".claude" / "CLAUDE.md").write_text("# Knowledge Graph\ngraph first\n", encoding="utf-8")
@@ -84,9 +85,15 @@ def test_every_project_is_covered_when_asked_and_the_result_serialises(vault: An
     assert data["registry"] == {"format": "2.6.0", "setup": "1.11.0"}
 
 
-def test_all_ten_vault_tools_load_through_the_registry_in_the_vault_group() -> None:
+def test_all_eleven_vault_tools_load_through_the_registry_in_the_core_vault_group() -> None:
     for name in TOOLS:
         tool = load_tool(name)
         assert tool.name == name
-        assert str(load_tool_module(name).__file__).endswith(f"tools/vault/{name}/tool.py")
+        assert str(load_tool_module(name).__file__).endswith(f"tools/core/vault/{name}/tool.py")
         assert all(field.description for field in tool.input.model_fields.values()), name
+
+
+def test_the_vault_tools_in_core_are_served_as_tool_shed_vault() -> None:
+    from shed import update
+
+    assert update.server_names(update.groups_to_register())["core/vault"] == "tool-shed-vault"

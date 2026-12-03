@@ -67,7 +67,7 @@ def test_docs_a_new_format_type_the_tool_does_not_know_is_reported(vault: Any) -
 
 
 def test_docs_skill_whose_name_does_not_match_its_folder(vault: Any) -> None:
-    skill = vault.skills / "vault" / "obsidian-recall" / "SKILL.md"
+    skill = vault.skills / "core" / "vault" / "obsidian-recall" / "SKILL.md"
     skill.write_text("---\nname: recall\ndescription: x\n---\n", encoding="utf-8")
     assert any("obsidian-recall/SKILL.md has name `recall`" in f for f in doctor.docs_findings())
 
@@ -90,7 +90,7 @@ def test_skills_are_linked_missing_or_blocked_in_each_agents_folder(vault: Any) 
     claude = vault.home / ".claude" / "skills"
     claude.mkdir(parents=True)
     (claude / "obsidian-audit").symlink_to(
-        vault.skills / "vault" / "obsidian-audit", target_is_directory=True
+        vault.skills / "core" / "vault" / "obsidian-audit", target_is_directory=True
     )
     (claude / "obsidian-recall").mkdir()  # a copied folder left by an older setup
     assert skill_states(vault) == {

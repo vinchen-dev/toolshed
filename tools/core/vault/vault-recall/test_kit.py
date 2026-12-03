@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import re
 from typing import Any
 
@@ -34,9 +35,9 @@ def test_the_registry_fails_loudly_when_a_version_cannot_be_read(vault: Any) -> 
 # ---------------------------------------------------------------- the docs shipped in the shed
 
 
-def test_the_shipped_docs_register_format_2_9_1_and_setup_2_0_0() -> None:
+def test_the_shipped_docs_register_format_2_9_1_and_setup_2_1_0() -> None:
     assert kit.KIT_DIR == SHIPPED
-    assert kit.registry() == {"format": "2.9.1", "setup": "2.0.0"}
+    assert kit.registry() == {"format": "2.9.1", "setup": "2.1.0"}
 
 
 def test_the_shipped_docs_and_skills_agree_with_their_own_registry() -> None:
@@ -71,7 +72,7 @@ def test_no_shipped_doc_names_the_retired_command_outside_its_history() -> None:
 
 
 def test_the_six_vault_skills_ship_with_their_name_a_description_and_no_retired_command() -> None:
-    skills = SHED_ROOT / "skills" / "vault"
+    skills = SHED_ROOT / "skills" / "core" / "vault"
     names = sorted(folder.name for folder in skills.iterdir() if folder.is_dir())
     assert names == [
         "obsidian-audit",
@@ -94,7 +95,10 @@ _FLAG = re.compile(r"(?<![\w-])(-{1,2}[A-Za-z][\w-]*)")
 
 
 def _shipped_texts() -> dict[str, str]:
-    paths = [*sorted((SHED_ROOT / "skills" / "vault").glob("*/SKILL.md")), *sorted(SHIPPED.glob("*.md"))]
+    paths = [
+        *sorted((SHED_ROOT / "skills" / "core" / "vault").glob("*/SKILL.md")),
+        *sorted(SHIPPED.glob("*.md")),
+    ]
     return {str(path.relative_to(SHED_ROOT)): path.read_text(encoding="utf-8") for path in paths}
 
 
@@ -117,3 +121,17 @@ def test_the_skills_are_prose_with_no_short_flags_shell_pipelines_or_heredocs() 
         assert not re.search(r"`-[A-Za-z]\b", text), f"{name} names a short flag"
         assert "<<" not in text, f"{name} holds a heredoc"
         assert "| grep" not in text, f"{name} holds a shell pipeline"
+
+
+def test_no_shipped_doc_or_skill_names_the_old_group_folders() -> None:
+    for name, text in _shipped_texts().items():
+        assert "tools/vault/" not in text and "skills/vault/" not in text, name
+
+
+def test_the_shipped_runbook_holds_both_directive_blocks_for_vault_setup() -> None:
+    reader = importlib.import_module(f"{load_tool_module('vault-setup').__package__}.directives")
+    blocks = reader.directive_blocks((SHIPPED / kit.RUNBOOK).read_text(encoding="utf-8"), doctor.DIRECTIVES)
+    assert sorted(blocks) == ["Knowledge Graph", "Vault Recall"]
+    assert blocks["Knowledge Graph"].startswith("# Knowledge Graph (graph-first")
+    assert "shed vault-recall --query" in blocks["Vault Recall"]
+    assert "ovault" not in blocks["Vault Recall"]

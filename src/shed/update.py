@@ -3,14 +3,15 @@
 Syncs the venv, reinstalls the global `shed` (so it sees new dependencies), installs Playwright's Chromium
 for the venv and for the global `shed` when it is a dependency, links every skill, registers every tool
 group found under tools/ (plus the job tools) as its own MCP server in Claude Code at user scope, and sets the
-Claude Code event hooks that let an agent-event tool's dashboard page follow a session live. Every step is
-idempotent."""
+Claude Code event hooks that let an agent-event tool's dashboard page follow a session live, then runs every
+tool that declares `ON_UPDATE`. Every step is idempotent."""
 
 from __future__ import annotations
 
 import copy
 import importlib.util
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,10 +19,11 @@ from shutil import which
 from typing import Any
 
 from shed.cron import CRON_FILE, load_jobs, shed_executable
+from shed.define import ToolContext
 from shed.job_tools import JOBS_GROUP
 from shed.lib.errors import EXIT_FAILURE, EXIT_OK, ShedError, ToolError
 from shed.lib.shell import sh
-from shed.registry import SHED_ROOT, TOOLS_DIR, list_groups, load_tool_module
+from shed.registry import SHED_ROOT, TOOLS_DIR, list_groups, load_tool, load_tool_module, tool_dirs
 from shed.skills import CLAUDE_SKILLS_DIR, SKILLS_DIR, link_skills
 from shed.ui import DEFAULT_HOST, DEFAULT_PORT
 from shed.version import current as shed_version
@@ -31,6 +33,7 @@ CLAUDE_SETTINGS = Path.home() / ".claude" / "settings.json"
 EVENT_BASE = (
     f"http://{DEFAULT_HOST}:{DEFAULT_PORT}/events/"  # how the shed's agent-event hooks are recognised
 )
+ON_UPDATE_LINE = re.compile(r"^ON_UPDATE\b", re.M)  # a cheap first cut; the loaded module decides
 EVENT_TIMEOUT_S = 2  # a hook that cannot reach a stopped dashboard fails at once; a hung one costs this much
 
 
@@ -249,6 +252,43 @@ def apply_event_hooks(
     out(f"event hooks: updated {settings} ({events})")
 
 
+def update_tools(tools_dir: Path = TOOLS_DIR) -> list[str]:
+    """Names of the tools whose tool.py has a line starting `ON_UPDATE`, in name order.
+
+    Only these are imported, and `run_update_tools` reads the attribute from the loaded module through the
+    registry, so one that fails to load is reported instead of dropping out unnoticed."""
+    found: list[str] = []
+    for name, folder in sorted(tool_dirs(tools_dir).items()):
+        try:
+            source = (folder / "tool.py").read_text(encoding="utf-8")
+        except OSError:
+            continue  # tool_dirs saw the file a moment ago; a file that vanished declares nothing
+        if ON_UPDATE_LINE.search(source):
+            found.append(name)
+    return found
+
+
+def run_update_tools(tools_dir: Path, *, dry_run: bool, out: Callable[[str], None]) -> bool:
+    """Run each ON_UPDATE tool with `dry_run` and its other inputs at defaults; False when one raised."""
+    ok = True
+    for name in update_tools(tools_dir):
+        try:
+            if getattr(load_tool_module(name, tools_dir), "ON_UPDATE", False) is not True:
+                continue  # the line only looked like the flag (a docstring, ON_UPDATE = False)
+            tool = load_tool(name, tools_dir)  # validated only once the tool has opted in
+            if "dry_run" not in tool.input.model_fields:
+                raise ShedError("it declares ON_UPDATE but its Input has no dry_run field; add one")
+            result = tool.run(tool.input(dry_run=dry_run), ToolContext(cwd=SHED_ROOT, log=out))
+            text = tool.render(result) if tool.render else str(result)
+        except Exception as exc:  # isolation boundary: one tool's failure must not stop the update
+            ok = False
+            out(f"{name}: failed: {exc}")
+            continue
+        for line in text.splitlines():
+            out(f"{name}: {line}")
+    return ok
+
+
 def run_update(
     *,
     cron_file: Path | None = None,
@@ -280,7 +320,7 @@ def run_update(
             out(f"would run: {reg.add.text()}")
         out(f"would link skills from {skills_dir} into {skills_target}")
         apply_event_hooks(cron_file, tools_dir, claude_settings, dry_run=True, out=out)
-        return EXIT_OK
+        return EXIT_OK if run_update_tools(tools_dir, dry_run=True, out=out) else EXIT_FAILURE
     failed = False
     for step in steps:
         result = sh(step.cmd, step.args, cwd=SHED_ROOT, allow_failure=step.allow_failure)
@@ -306,5 +346,7 @@ def run_update(
         out(f"skill {item.name}: {item.status}")
     out(f"{len(linked)} skills linked into {skills_target}")
     apply_event_hooks(cron_file, tools_dir, claude_settings, dry_run=False, out=out)
+    if not run_update_tools(tools_dir, dry_run=False, out=out):
+        failed = True
     out("Next: run `shed start` so the dashboard and scheduler load the new code.")
     return EXIT_FAILURE if failed else EXIT_OK

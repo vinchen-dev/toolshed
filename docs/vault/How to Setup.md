@@ -3,8 +3,8 @@ tags:
   - meta
   - howto
 format_version: "2.2.0"
-mirrors_setup: "2.0.0"     # human mirror of graphify-obsidian-setup.md (this doc has no independent version; keep in step)
-updated: 2026-12-02
+mirrors_setup: "2.1.0"     # human mirror of graphify-obsidian-setup.md (this doc has no independent version; keep in step)
+updated: 2026-12-03
 ---
 
 # How to Setup — Graphify + Obsidian on a New Project
@@ -69,8 +69,9 @@ whichever agent runs it.
 
 Driven entirely by [[graphify-obsidian-setup]]:
 
-1. **Bootstrap the machine** — install whichever of `uv`, tool-shed, `graphify`, the `/graphify` skill and the
-   Obsidian app is missing — and **resolve the vault root** (`shed vault-projects`; a vault that lives
+1. **Bootstrap the machine** — install whichever of `uv` and tool-shed is missing; `shed update` then runs
+   `shed vault-setup`, which adds whatever else is missing (the vault folder, `graphify`, the `/graphify` skill,
+   the global directives, the Obsidian app) — and **resolve the vault root** (`shed vault-projects`; a vault that lives
    somewhere unusual is recorded once in `~/.config/shed/vault.env`).
 2. **Link the six vault skills** (`obsidian-setup`, `obsidian-audit`, `obsidian-recall`,
    `obsidian-format-update`, `obsidian-migrate-projects`, `obsidian-maintenance`) into the agent's user skill

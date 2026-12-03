@@ -223,8 +223,9 @@ def test_server_names_use_the_last_folder_unless_two_groups_share_it(tmp_path: P
 
 
 def test_dry_run_prints_the_plan_without_running_anything(
-    recorder: Recorder, capsys: pytest.CaptureFixture[str]
+    recorder: Recorder, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(update, "update_tools", lambda tools_dir=None: [])  # the real ones read the real home
     assert main(["update", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "uv tool install --editable" in out
@@ -412,3 +413,147 @@ def test_dry_run_plans_the_event_hooks_and_writes_nothing(tmp_path: Path) -> Non
     said = apply(cron, tools, settings, dry_run=True)
     assert not settings.exists()
     assert any("would set 2 event hook(s)" in line and "SessionStart, Stop" in line for line in said)
+
+
+# --- tools that run on update ----------------------------------------------------------------------
+
+ON_UPDATE_TOOL = """
+from pydantic import BaseModel, Field
+
+from shed import Tool, ToolError
+
+
+class Input(BaseModel):
+    dry_run: bool = Field(False, description="Change nothing")
+
+
+def run(params, ctx):
+    if {raises!r}:
+        raise ToolError("the docs folder is missing")
+    return f"dry run {{params.dry_run}}"
+
+
+TOOL = Tool(name="{name}", description="d", input=Input, run=run, render=lambda r: r + "\\nsecond line")
+ON_UPDATE = True
+"""
+
+
+def on_update_tool(tools_dir: Path, name: str, *, raises: bool = False) -> None:
+    """A real tool that declares ON_UPDATE, as vault-setup does."""
+    folder = tools_dir / "core" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "tool.py").write_text(ON_UPDATE_TOOL.format(name=name, raises=raises))
+
+
+def run_tree(tmp_path: Path, tools: Path, *, dry_run: bool = False) -> tuple[int, list[str]]:
+    said: list[str] = []
+    code = update.run_update(
+        tools_dir=tools,
+        skills_dir=tmp_path / "no-skills",
+        skills_target=tmp_path / "claude-skills",
+        browser=False,
+        cloudflared=False,
+        dry_run=dry_run,
+        out=said.append,
+    )
+    return code, said
+
+
+def test_update_runs_each_tool_that_declares_on_update_and_prints_its_text_under_its_name(
+    recorder: Recorder, tmp_path: Path
+) -> None:
+    tools = tools_tree(tmp_path, "core")  # tool0 is a plain tool: it must not run
+    on_update_tool(tools, "setup-thing")
+    code, said = run_tree(tmp_path, tools)
+    assert code == 0
+    assert said[-3:] == [
+        "setup-thing: dry run False",
+        "setup-thing: second line",
+        "Next: run `shed start` so the dashboard and scheduler load the new code.",
+    ]
+    assert update.update_tools(tools) == ["setup-thing"]
+
+
+def test_a_dry_run_update_runs_those_tools_as_a_dry_run(recorder: Recorder, tmp_path: Path) -> None:
+    tools = tools_tree(tmp_path, "core")
+    on_update_tool(tools, "setup-thing")
+    code, said = run_tree(tmp_path, tools, dry_run=True)
+    assert code == 0
+    assert "setup-thing: dry run True" in said
+    assert recorder.calls == []
+
+
+def test_a_tool_that_fails_on_update_is_reported_and_fails_the_update_after_the_rest_ran(
+    recorder: Recorder, tmp_path: Path
+) -> None:
+    tools = tools_tree(tmp_path, "core")
+    on_update_tool(tools, "setup-thing", raises=True)
+    code, said = run_tree(tmp_path, tools)
+    assert code == 1
+    assert "setup-thing: failed: the docs folder is missing" in said
+    assert "claude: registered tool-shed" in " ".join(said)
+    assert said[-1] == "Next: run `shed start` so the dashboard and scheduler load the new code."
+
+
+def test_a_tool_that_declares_on_update_but_cannot_load_is_reported_and_fails_the_update(
+    recorder: Recorder, tmp_path: Path
+) -> None:
+    tools = tools_tree(tmp_path, "core")
+    folder = tools / "core" / "broken-setup"
+    folder.mkdir(parents=True)
+    (folder / "tool.py").write_text("import not_a_module_anywhere\nON_UPDATE = True\n")
+    code, said = run_tree(tmp_path, tools)
+    assert code == 1
+    assert any(line.startswith("broken-setup: failed: ") for line in said)
+
+
+def test_a_dry_run_update_fails_when_a_tool_that_runs_on_update_fails(
+    recorder: Recorder, tmp_path: Path
+) -> None:
+    tools = tools_tree(tmp_path, "core")
+    on_update_tool(tools, "setup-thing", raises=True)
+    code, said = run_tree(tmp_path, tools, dry_run=True)
+    assert code == 1
+    assert "setup-thing: failed: the docs folder is missing" in said
+
+
+def test_a_tool_on_update_without_a_dry_run_input_is_refused_rather_than_run(
+    recorder: Recorder, tmp_path: Path
+) -> None:
+    tools = tools_tree(tmp_path, "core")
+    folder = tools / "core" / "no-dry-run"
+    folder.mkdir(parents=True)
+    (folder / "tool.py").write_text(
+        "from pydantic import BaseModel\nfrom shed import Tool\n\n\nclass Input(BaseModel):\n    pass\n\n\n"
+        "def run(params, ctx):\n    raise AssertionError('must not run')\n\n\n"
+        "TOOL = Tool(name='no-dry-run', description='d', input=Input, run=run)\nON_UPDATE = True\n"
+    )
+    code, said = run_tree(tmp_path, tools, dry_run=True)
+    assert code == 1
+    assert "no-dry-run: failed: it declares ON_UPDATE but its Input has no dry_run field; add one" in said
+
+
+def test_the_flag_counts_only_when_the_loaded_module_sets_it(recorder: Recorder, tmp_path: Path) -> None:
+    tools = tools_tree(tmp_path, "core")
+    on_update_tool(tools, "annotated")
+    path = tools / "core" / "annotated" / "tool.py"
+    path.write_text(path.read_text().replace("ON_UPDATE = True", "ON_UPDATE: bool = True"))
+    on_update_tool(tools, "only-in-text")
+    path = tools / "core" / "only-in-text" / "tool.py"
+    path.write_text('"""\nON_UPDATE = True\n"""\n' + path.read_text().replace("ON_UPDATE = True", ""))
+    code, said = run_tree(tmp_path, tools)
+    assert code == 0
+    assert "annotated: dry run False" in said
+    assert not any(line.startswith("only-in-text:") for line in said)
+
+
+def test_a_tool_that_mentions_but_never_sets_the_flag_cannot_fail_the_update(
+    recorder: Recorder, tmp_path: Path
+) -> None:
+    tools = tools_tree(tmp_path, "core")
+    folder = tools / "core" / "not-opted-in"
+    folder.mkdir(parents=True)
+    (folder / "tool.py").write_text("TOOL = None  # not a valid tool\nON_UPDATE = False\n")
+    code, said = run_tree(tmp_path, tools)
+    assert code == 0
+    assert not any(line.startswith("not-opted-in:") for line in said)

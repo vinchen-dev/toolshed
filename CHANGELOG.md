@@ -7,7 +7,15 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 ## [Unreleased]
 
 ### Added
-- `vault` (new optional group, MCP server `tool-shed-vault`): the Obsidian vault's own tooling moved into the shed
+- `vault-setup` (core/vault): sets up the vault side of a machine, each piece only when it is missing: the vault
+  folder at the resolved path, Graphify (`uv tool install graphifyy`) and its `/graphify` skill for Claude Code
+  and Codex, the Knowledge Graph and Vault Recall directives in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`
+  (a Vault Recall that names `ovault` is replaced; the old file is kept as `.bak`), and the Obsidian app on a Mac
+  with Homebrew. `--dry-run` changes nothing.
+- `shed update` ends by running every tool that sets `ON_UPDATE = True` (today `vault-setup`), with its dry run
+  when the update is one. A tool that raises fails the update; a failed install inside it does not.
+- `core/vault` (new group under core, so on every device; MCP server `tool-shed-vault`): the Obsidian vault's own
+  tooling moved into the shed
   from the graphsidian repo, and the `ovault` command is retired. Nine new tools: `vault-projects` (where the
   vault is and what it holds), `vault-open` (print one note), `vault-add` (create a note and its hub line; body
   from `--body` or `--body-file`), `vault-mark` (flip a plan's or investigation's status), `vault-init` (scaffold
@@ -16,15 +24,15 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
   `vault-hook` (make graphify's commit hook export into the vault).
 - The vault is found from `--vault`, then `SHED_VAULT_DIR` (environment, or `~/.config/shed/vault.env`), then
   `~/Obsidian/Claude`. It holds only notes; nothing in it is tooling.
-- `docs/vault/`: the vault's standard docs (FORMAT 2.9.1, the version registry, the setup runbook 2.0.0, the
+- `docs/vault/`: the vault's standard docs (FORMAT 2.9.1, the version registry, the setup runbook 2.1.0, the
   setup prompt, the overview, the starting `Home.md`), rewritten for the `shed` commands. The runbook has a
-  section for moving a machine off `ovault`.
-- Six skills in `skills/vault/`: `obsidian-setup`, `obsidian-audit`, `obsidian-recall`, `obsidian-format-update`,
+  section for moving a machine off `ovault`. Setup 2.1.0: `shed update` covers the vault bootstrap.
+- Six skills in `skills/core/vault/`: `obsidian-setup`, `obsidian-audit`, `obsidian-recall`, `obsidian-format-update`,
   `obsidian-migrate-projects` and `obsidian-maintenance`, linked by `shed skills link` like the others. A machine
   that still has the copies `ovault skills sync` made must move those six folders aside first.
 
 ### Changed
-- `vault-recall` 0.2.0 moved from the `agent` group to `vault` and now ranks the way `ovault recall` did: parts
+- `vault-recall` 0.2.0 moved from the `agent` group to `core/vault` and now ranks the way `ovault recall` did: parts
   behind an index note are found, a lone common word no longer drags in noise, and `--all` searches every
   project. `--open` is gone (use `vault-open --slug`), the result is `{query, type, results}` with one entry per
   project, and from a folder that maps to no project it searches all of them instead of assuming the folder's
@@ -296,5 +304,5 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 | lark-app-access | 0.2.0 | `--user`, `--group` and `--private-group` (0.1.0 was the first version) |
 | lark-login | 0.1.0 | first version |
 | lark-send | 0.1.0 | first version |
-| vault-recall | 0.2.0 | moved to `vault`; `--open` removed, `--all` added, result per project (0.1.0 was the first version) |
-| vault-projects, vault-open, vault-add, vault-mark, vault-init, vault-bump, vault-check, vault-status, vault-hook | 0.1.0 | first version |
+| vault-recall | 0.2.0 | moved to `core/vault`; `--open` removed, `--all` added, result per project (0.1.0 was the first version) |
+| vault-projects, vault-open, vault-add, vault-mark, vault-init, vault-bump, vault-check, vault-status, vault-hook, vault-setup | 0.1.0 | first version |

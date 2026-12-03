@@ -7,7 +7,7 @@ description: Use when adding, renaming, or removing a note type/folder from the 
 
 Adding a new note type touches more files than it looks like. Agents without this skill consistently miss the version changelogs, the setup docs, the vault tools' built-in types and per-project hub updates — while inventing changes to files that don't need touching (`_Index_of_*`, `.obsidian/` plugins, root-level directories).
 
-**Everything on this checklist lives in tool-shed**, not in the vault: the standard docs in `docs/vault/`, the code in `tools/vault/`, the skills in `skills/vault/`. Only item 11 touches the vault. Work in the tool-shed checkout and follow its own rules (`AGENTS.md`): tests, types and lint pass before staging.
+**Everything on this checklist lives in tool-shed**, not in the vault: the standard docs in `docs/vault/`, the code in `tools/core/vault/`, the skills in `skills/core/vault/`. Only item 11 touches the vault. Work in the tool-shed checkout and follow its own rules (`AGENTS.md`): tests, types and lint pass before staging.
 
 ## When to Use
 
@@ -80,18 +80,18 @@ Work top-to-bottom. Do not skip items. Paths are inside tool-shed unless they st
 ### 7. docs/vault/How to Setup.md (only if the setup doc version changed)
 - Bump `mirrors_setup` frontmatter to match the setup doc version
 
-### 8. `tools/vault/` — the vault tools (whenever a type folder, tag, hub section or lifecycle field changes)
-The tools write note frontmatter and hub sections and lint against these rules, so they carry FORMAT.md in code. The library is in `tools/vault/vault-recall/`:
+### 8. `tools/core/vault/` — the vault tools (whenever a type folder, tag, hub section or lifecycle field changes)
+The tools write note frontmatter and hub sections and lint against these rules, so they carry FORMAT.md in code. The library is in `tools/core/vault/vault-recall/`:
 - `model.py`: `TYPES`, `TITLES`, `TAGS`, `NESTABLE`, `KEEP_WHEN_EMPTY` — the Note Types & Folders table, which folders may nest a topic, and which hub subsection stays while empty
 - `write.py`: `build_note` (the frontmatter it stamps), `STATES` (plan / investigation lifecycle); `project.py`: `build_hub` (the hub template)
 - `check.py`: the rule that enforces the convention you changed
 - The `NoteType` choices in `vault-recall/tool.py` and `vault-add/tool.py` list the type folders for `--type`; a test fails until they match `TYPES`. A changed choice list is a changed input: bump those tools' `version` and add a line under `## [Unreleased]` in tool-shed's `CHANGELOG.md`
-- `tools/vault/conftest.py`: the fixture's FORMAT table, plus a test for the new behavior
-- Run `uv run pytest tools/vault`, then tool-shed's whole gate
+- `tools/core/vault/conftest.py`: the fixture's FORMAT table, plus a test for the new behavior
+- Run `uv run pytest tools/core/vault`, then tool-shed's whole gate
 
 `shed vault-status` reports the mismatch between FORMAT.md's Note Types table and the tools' built-in types until the two agree.
 
-### 9. `skills/vault/obsidian-audit/SKILL.md`
+### 9. `skills/core/vault/obsidian-audit/SKILL.md`
 The agents load this file through a link, so an edit is live at once and there is nothing to sync.
 
 **Embedded blocks — mandatory on every FORMAT.md change, even PATCH:** `/obsidian-audit` does not read FORMAT.md on routine captures — agents follow what is embedded in its SKILL.md: the **type table** (folder | holds | tag) and the **investigation body sections**. Whenever FORMAT.md's Note Types & Folders table or investigation template changes, re-sync those blocks to match exactly. (The note frontmatter and the hub template are not embedded there — the tools write them, item 8.)
@@ -112,8 +112,8 @@ For each existing project in `Projects/` — or simply run **`/obsidian-migrate-
 ## Verification
 
 1. `shed vault-status --all` must report no problem with the standard docs (the versions agree in the registry, FORMAT.md's frontmatter and title, the runbook, How to Setup and both changelogs, and FORMAT.md's type table matches the tools) and every vault skill linked.
-2. Every file that lists the type folders names the new one: `docs/vault/FORMAT.md`, `docs/vault/README.md`, `docs/vault/versions/format.md`, `docs/vault/graphify-obsidian-setup.md`, `skills/vault/obsidian-audit/SKILL.md` and `tools/vault/vault-recall/model.py`. Search tool-shed for the folder's name and compare against this list.
-3. `uv run pytest tools/vault` passes, then tool-shed's whole gate.
+2. Every file that lists the type folders names the new one: `docs/vault/FORMAT.md`, `docs/vault/README.md`, `docs/vault/versions/format.md`, `docs/vault/graphify-obsidian-setup.md`, `skills/core/vault/obsidian-audit/SKILL.md` and `tools/core/vault/vault-recall/model.py`. Search tool-shed for the folder's name and compare against this list.
+3. `uv run pytest tools/core/vault` passes, then tool-shed's whole gate.
 4. `shed vault-check --all --level error` reports no errors, and `shed vault-check --all --full` lists no `missing-folder` finding, which means every project has the new folder.
 5. In tool-shed, code is staged and `.md` files are left unstaged (the user's git rule).
 

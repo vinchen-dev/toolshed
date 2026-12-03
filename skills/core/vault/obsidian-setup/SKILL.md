@@ -15,23 +15,31 @@ tool-shed, `docs/vault/graphify-obsidian-setup.md`. This file just gets you to i
 
 ## 1. Find the runbook
 
-This skill is linked from tool-shed's `skills/vault/` folder, so the runbook is two folders up from the real
-location of this file: `<tool-shed>/docs/vault/graphify-obsidian-setup.md`. If you cannot resolve that, the
+This skill is linked from tool-shed's `skills/core/vault/` folder, so the runbook is in the same checkout:
+`<tool-shed>/docs/vault/graphify-obsidian-setup.md`, where `<tool-shed>` is the folder that holds `skills/`. If you cannot resolve that, the
 tool-shed checkout is the folder `shed` runs from (`shed --version` works anywhere once it is installed; the
 usual place is `~/Desktop/Projects/tool-shed`). Ask the user only if neither gives you the file.
 
 ## 2. Bootstrap the machine
 
-Read the **Bootstrap** section at the top of the runbook and carry it out: check `uv`, tool-shed and its
-`vault` group (`shed vault-projects --help`), the `graphify` CLI, the `/graphify` skill registration and the
-Obsidian app, and install whichever is missing with the commands it gives for this OS. Its rules apply — a
-failed install of a blocking piece stops the run, the Obsidian app is non-blocking, and you never use `sudo`.
+1. **tool-shed.** Check `uv` and tool-shed with its `core/vault` group (`shed vault-projects --help`). If either
+   is missing, install it the way the runbook's **Bootstrap** section says for this OS; a machine without
+   tool-shed gets it with `git clone` and `uv run shed update`.
+2. **Everything else: `shed vault-setup`.** On a machine that has the shed, run `shed vault-setup` (its
+   `--dry-run` shows the plan first). It does the vault folder, Graphify and its `/graphify` skill, the Knowledge
+   Graph and Vault Recall directives for each agent present, and the Obsidian app, each only when missing, and
+   reports what it did with each piece. `shed update` runs it too, so after an update read its lines instead.
+   Do not install these pieces by hand.
+3. **A piece that failed.** Fix what its line names (a network error, a missing Homebrew) and run
+   `shed vault-setup` again. If `graphify` or the `/graphify` skill still failed, stop the setup there and
+   report it, because the graph needs both (the runbook's blocking rows); the Obsidian app never blocks. Never use `sudo`. If you are an agent other than Claude Code or Codex, the tool does not know
+   your folders: follow the runbook's commands for the skill and the directives yourself.
 
 ## 3. Run the runbook
 
 Follow the rest of the runbook **end to end** — it is self-contained and covers everything: resolving the
 vault (`shed vault-projects`; a vault somewhere unusual is recorded once in `~/.config/shed/vault.env`),
-linking the vault skills (`shed skills link`) + global directives (adapt to whichever agent you are), tuning
+linking the vault skills (`shed skills link`; the directives are already in place from section 2), tuning
 the ignores, creating the project hub + folders (`shed vault-init`, with `--create-vault` on a machine that
 has no vault yet), building the graph, wiring the commit hook's vault export (`shed vault-hook`), scanning the
 codebase to populate the vault (Step 8, notes written with `shed vault-add`), and verifying

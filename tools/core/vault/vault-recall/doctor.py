@@ -21,11 +21,11 @@ AGENTS = {
 }
 LINK_COMMAND = {"claude": "shed skills link", "codex": "shed skills link ~/.agents/skills"}
 DIRECTIVES = ("Knowledge Graph", "Vault Recall")
-SKILL_GROUP = "vault"
+SKILL_GROUP = "core/vault"
 STALE_AFTER = 86400  # an export older than the repo's HEAD commit by more than a day is stale
 _TOP_ENTRY = re.compile(r"^###\s+(\d+\.\d+\.\d+)\b", re.M)
 _TYPE_ROW = re.compile(r"^\|\s*`(?P<folder>[a-z-]+)/`\s*\|[^|]*\|(?P<tags>[^|]*)\|", re.M)
-_RETIRED = re.compile(r"\bovault\b")
+RETIRED = re.compile(r"\bovault\b")
 
 
 def home() -> Path:
@@ -109,7 +109,7 @@ def docs_findings() -> list[str]:
         if declared and declared != {kind: TAGS[kind] for kind in TYPES}:
             found.append(
                 "FORMAT.md's Note Types table and the vault tools' built-in types differ "
-                f"(FORMAT: {declared}); update tools/vault/vault-recall/model.py"
+                f"(FORMAT: {declared}); update tools/core/vault/vault-recall/model.py"
             )
     runbook = _frontmatter(docs / kit.RUNBOOK)
     expect(f"{kit.RUNBOOK} doc_version", runbook.get("doc_version"), setup)
@@ -231,13 +231,20 @@ def skills_status() -> list[SkillState]:
     ]
 
 
-def _section(text: str, heading: str) -> str | None:
-    """The text under a top-level `# heading`, up to the next one; None when the heading is absent."""
+def section_span(text: str, heading: str) -> tuple[int, int, int] | None:
+    """(start of the `# heading` line, end of that line, start of the next top-level heading or the end of the
+    text); None when the heading is absent."""
     start = re.search(rf"^#\s+{re.escape(heading)}\b.*$", text, re.M)
     if start is None:
         return None
     following = re.search(r"^#\s+\S", text[start.end() :], re.M)
-    return text[start.end() : start.end() + following.start()] if following else text[start.end() :]
+    return start.start(), start.end(), start.end() + following.start() if following else len(text)
+
+
+def section(text: str, heading: str) -> str | None:
+    """The text under a top-level `# heading`, up to the next one; None when the heading is absent."""
+    span = section_span(text, heading)
+    return None if span is None else text[span[1] : span[2]]
 
 
 def directives() -> list[str]:
@@ -250,10 +257,10 @@ def directives() -> list[str]:
         path = base / spec["instructions"]
         text = model.read(path) if path.is_file() else ""
         for heading in DIRECTIVES:
-            if _section(text, heading) is None:
+            if section(text, heading) is None:
                 problems.append(f"{agent}: `# {heading}` directive is missing from ~/{spec['instructions']}")
-        recall = _section(text, "Vault Recall")
-        if recall is not None and _RETIRED.search(recall):
+        recall = section(text, "Vault Recall")
+        if recall is not None and RETIRED.search(recall):
             problems.append(
                 f"{agent}: the # Vault Recall directive in ~/{spec['instructions']} still names ovault; "
                 f"replace it with the text in docs/vault/{kit.RUNBOOK} (Step 2)"

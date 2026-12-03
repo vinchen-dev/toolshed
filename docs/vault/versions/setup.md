@@ -3,19 +3,32 @@ tags:
   - meta
   - changelog
 tracks: graphify-obsidian-setup
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # graphify-obsidian-setup.md — changelog
 
 Version history for [[graphify-obsidian-setup]]. Registry: [[VERSIONS]].
 
+### 2.1.0 — 2026-12-03
+- **`shed update` sets up the machine's vault side.** It ends by running the new `shed vault-setup`, which
+  creates the vault folder at the resolved path when there is none, installs Graphify and its `/graphify` skill
+  for each agent present, writes the Knowledge Graph and Vault Recall directives (replacing a Vault Recall that
+  names `ovault`) and installs the Obsidian app on a Mac with Homebrew — each only when missing. Bootstrap
+  rows 3 to 6 and Step 2 now come with row 2; Step 2's blocks are the text the tool writes.
+- **The vault tools are core.** They moved from the optional `vault` group to `core/vault` (`tools/core/vault/`,
+  `skills/core/vault/`), so every machine with the shed has them.
+- **Step 0** warns that a vault kept elsewhere must be in `vault.env` before `shed update`, which otherwise
+  creates an empty one at `~/Obsidian/Claude`.
+- MINOR: one more step in the bootstrap, nothing to redo. **Per project:** nothing changes; `shed vault-bump
+  --all` re-stamps the hubs' `setup_version` when convenient.
+
 ### 2.0.0 — 2026-12-02
 - **The tooling left the vault and now ships with tool-shed.** The vault is a folder of notes only
-  (`Projects/`, `Home.md`, Obsidian's settings). The CLI became the shed's `vault` group: `shed vault-projects`,
+  (`Projects/`, `Home.md`, Obsidian's settings). The CLI became the shed's `core/vault` group: `shed vault-projects`,
   `vault-recall`, `vault-open`, `vault-add`, `vault-mark`, `vault-init`, `vault-bump`, `vault-check`,
   `vault-status` and `vault-hook`, on the command line and over MCP (`tool-shed-vault`). The `ovault` command
-  is retired with no shim. The six skills moved to tool-shed's `skills/vault/`, and FORMAT, VERSIONS, both
+  is retired with no shim. The six skills moved to tool-shed's `skills/core/vault/`, and FORMAT, VERSIONS, both
   histories, this runbook and How to Setup to its `docs/vault/`.
 - **Bootstrap** is now: `uv`, tool-shed (`git clone` + `uv run shed update`), Graphify, the `/graphify` skill,
   the Obsidian app, the vault folder. The vault is no longer cloned, and enabling the Obsidian CLI is no

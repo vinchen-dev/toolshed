@@ -2,9 +2,9 @@
 tags:
   - meta
   - template
-doc_version: "2.0.0"
+doc_version: "2.1.0"
 aligns_with_format: "2.9.1"
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Agent Runbook: Set up Graphify + Obsidian on a Project
@@ -25,7 +25,7 @@ See also: [[FORMAT]] (vault layout). Registry: [[VERSIONS]] · history: [[versio
 > `aligns_with_format` records which [[FORMAT]] version its vault-layout references match.
 
 > **Where things live.** This runbook, [[FORMAT]], [[VERSIONS]] and the skills ship with **tool-shed** (these
-> docs in `docs/vault/`, the skills in `skills/vault/`, the tools in `tools/vault/`). The **vault** is a separate
+> docs in `docs/vault/`, the skills in `skills/core/vault/`, the tools in `tools/core/vault/`). The **vault** is a separate
 > folder that holds only notes: `Projects/`, `Home.md` and Obsidian's own settings. Nothing in the vault is
 > tooling, and nothing in tool-shed is a note.
 
@@ -41,11 +41,17 @@ through.
 | # | Piece | Check | If missing — install |
 |---|---|---|---|
 | 1 | `uv` | `uv --version` | macOS with Homebrew: `brew install uv` · macOS without Homebrew / Linux: `curl -LsSf https://astral.sh/uv/install.sh \| sh` · Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"` |
-| 2 | tool-shed, with its `vault` group | `shed vault-projects --help` | Clone it and run its one setup command: `git clone https://github.com/vinchen-dev/toolshed.git ~/Desktop/Projects/tool-shed && cd ~/Desktop/Projects/tool-shed && uv run shed update`. On a machine that already has the clone: `git pull`, then `uv run shed update` |
+| 2 | tool-shed, with its `core/vault` group | `shed vault-projects --help` | Clone it and run its one setup command: `git clone https://github.com/vinchen-dev/toolshed.git ~/Desktop/Projects/tool-shed && cd ~/Desktop/Projects/tool-shed && uv run shed update`. On a machine that already has the clone: `git pull`, then `uv run shed update` |
 | 3 | `graphify` CLI | `graphify --help` | `uv tool install graphifyy` (PyPI package is **`graphifyy`**, double-y; the CLI is `graphify`) |
 | 4 | `/graphify` skill | a `graphify/SKILL.md` exists in your user skill dir (Step 1 table) | `graphify install --platform claude` or `--platform codex` (see `graphify install --help` for other agents) |
 | 5 | Obsidian app | macOS: `/Applications/Obsidian.app` exists · Windows: `winget list --id Obsidian.Obsidian` · Linux: `command -v obsidian` or `flatpak info md.obsidian.Obsidian` | macOS: `brew install --cask obsidian` · Windows: `winget install -e --id Obsidian.Obsidian` · Linux: `flatpak install -y flathub md.obsidian.Obsidian` |
 | 6 | The vault folder | `shed vault-projects` prints `vault: <path>` | Step 0 finds it, or Step 4 creates it |
+
+**Rows 3 to 6 and Step 2 come with row 2.** `shed update` ends by running `shed vault-setup`, which checks the
+vault folder, the `graphify` command, the `/graphify` skill for each agent present, the two global directives
+and the Obsidian app, and does only what is missing. Read its lines in the update's output; rerun it alone with
+`shed vault-setup` (`--dry-run` changes nothing). The commands in the table are what it runs, and the fallback
+for an agent on a machine without the shed.
 
 Rules:
 
@@ -68,7 +74,7 @@ Rules:
   final report whenever you created the vault or installed the app: *Open folder as vault* → `<VAULT-ROOT>`.
 
 `graphify install` is what registers the **`/graphify`** skill and graph-first behaviour — that skill is
-**not** one of the shed's skills, so don't look for it in `skills/vault/`. Step 1 links only the shed's own
+**not** one of the shed's skills, so don't look for it in `skills/core/vault/`. Step 1 links only the shed's own
 skills — `/graphify` is never one of them.
 
 Substitute throughout:
@@ -125,8 +131,10 @@ If it stops with *"No vault at `<path>`"*, the vault is somewhere else on this m
    mkdir -p ~/.config/shed && echo 'SHED_VAULT_DIR=<VAULT-ROOT>' > ~/.config/shed/vault.env
    ```
    Then run `shed vault-projects` again and check that it prints that path.
-3. **No vault on this machine yet — Step 4 creates it.** It will be made at the path the tools resolve
-   (`~/Obsidian/Claude` unless you recorded another one in `vault.env` first). Record "vault created" for the
+3. **No vault on this machine yet — `shed update` creates it** (through `shed vault-setup`), and so does Step 4.
+   It is made at the path the tools resolve (`~/Obsidian/Claude` unless you recorded another one in `vault.env`
+   first), **even when a vault exists somewhere else**: a machine that keeps its vault elsewhere must have it in
+   `vault.env` before `shed update` runs, or it gets an empty second vault at `~/Obsidian/Claude`. Record "vault created" for the
    final report. Never write project notes into a path you haven't resolved this way; a wrong path silently
    populates the wrong place.
 
@@ -137,7 +145,7 @@ Known roots so far (hints, not defaults): macOS `~/Obsidian/Claude`; one Windows
 
 ## Step 1 — Link the shed's vault skills (once per machine)
 
-The shed ships six vault skills in `<SHED>/skills/vault/`. **Those files are the source of truth**; each agent
+The shed ships six vault skills in `<SHED>/skills/core/vault/`. **Those files are the source of truth**; each agent
 loads them through a link in its own user skill directory, so an edit in tool-shed (or a `git pull`) is live at
 once and nothing ever needs syncing. `shed update` already linked them for Claude Code. To link or re-link by
 hand:
@@ -166,13 +174,16 @@ including the Step 8 codebase scan), **`obsidian-audit`**, **`obsidian-recall`**
 **`obsidian-migrate-projects`**, **`obsidian-maintenance`** (a weekly/monthly per-project sweep that re-checks
 whether the project's notes still match the current code and proposes fixes).
 
-> **Keeping them current.** Edit skills in tool-shed (`skills/vault/`), never through a copy. `shed vault-status`
+> **Keeping them current.** Edit skills in tool-shed (`skills/core/vault/`), never through a copy. `shed vault-status`
 > lists any skill that is not linked for an agent on this machine.
 
 ## Step 2 — Ensure the global directives are present (once per machine)
 
 Two behavioural directives live **globally**, not per-project, so they auto-apply to any repo. Check the agent's
 global instruction file (table above) and add whichever is missing. **Idempotent — skip any block already present.**
+`shed vault-setup` (run by `shed update`) does this for Claude Code and Codex: it appends a missing block, replaces a
+Vault Recall block that still names the retired command, leaves every other section as it was, and keeps the
+previous file beside it as `<file>.bak`. The two blocks below are the text it writes, so edit them here.
 
 > **Do not add per-skill `/`-trigger blocks here.** The skills linked in Step 1 are auto-discovered
 > from each `SKILL.md`'s `description` frontmatter — the agent loads a skill when its trigger is typed *without*

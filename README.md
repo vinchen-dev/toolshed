@@ -24,7 +24,7 @@ shed list
 
 `shed start` is needed after every update because the running dashboard keeps the code it started with, the tools its scheduled jobs run included. It waits for a running job to finish, restarts the launchd agent, waits until the new dashboard answers and prints its version. Cloudflare tunnels keep running through a restart, with the same public URL, and it names them. It also starts the agent after a reboot when the agent could not be made permanent (see below); the tunnels that were on then start again, each with a new URL.
 
-`shed update` is idempotent and does, in order: `uv sync`; `uv tool install --editable . --reinstall` (the global `shed` keeps its own environment, so new dependencies need this); `uv run playwright install chromium` when Playwright is a dependency (the research group and `sls-login`), then the same install through the global `shed`'s own Playwright, which can want a newer Chromium build than the venv's; `brew install cloudflared` when it is missing and Homebrew exists (for the dashboard's Tunnels page); `shed skills link`; one MCP server per tool group found under `tools/` plus the job tools (`tool-shed` for `core`, `tool-shed-database`, `tool-shed-sn`, `tool-shed-lark`, `tool-shed-autorunner`, `tool-shed-agent`, `tool-shed-research`, `tool-shed-jobs`) in every agent CLI it finds on PATH: Claude Code (`claude mcp add --scope user`) and Codex (`codex mcp add`), removing a stale registration of the same name first; and the Claude Code event hooks for any tool that declares them and has a scheduled job (see the Agents page below). A group deleted from this machine is simply not registered. `shed update --dry-run` prints the plan. An agent CLI that is not on PATH is skipped with a message. Any other agent can use the tools through its shell: `shed list --json`, then `shed <tool> --json`.
+`shed update` is idempotent and does, in order: `uv sync`; `uv tool install --editable . --reinstall` (the global `shed` keeps its own environment, so new dependencies need this); `uv run playwright install chromium` when Playwright is a dependency (the research group and `sls-login`), then the same install through the global `shed`'s own Playwright, which can want a newer Chromium build than the venv's; `brew install cloudflared` when it is missing and Homebrew exists (for the dashboard's Tunnels page); `shed skills link`; one MCP server per tool group found under `tools/` plus the job tools (`tool-shed` for `core`, `tool-shed-database`, `tool-shed-sn`, `tool-shed-lark`, `tool-shed-autorunner`, `tool-shed-agent`, `tool-shed-research`, `tool-shed-vault`, `tool-shed-jobs`) in every agent CLI it finds on PATH: Claude Code (`claude mcp add --scope user`) and Codex (`codex mcp add`), removing a stale registration of the same name first; the Claude Code event hooks for any tool that declares them and has a scheduled job (see the Agents page below); and last, every tool that declares `ON_UPDATE`, today only `vault-setup`, which sets up the vault side of the machine (see The Obsidian vault). A group deleted from this machine is simply not registered. `shed update --dry-run` prints the plan. An agent CLI that is not on PATH is skipped with a message. Any other agent can use the tools through its shell: `shed list --json`, then `shed <tool> --json`.
 
 Without the global install, run `uv run shed <args>` from this folder.
 
@@ -176,8 +176,8 @@ Current groups:
 |---|---|---|
 | `core` | api-call, git-context, log-watch, branch-diff, version-stamp, npm-deps-check, agent-watch | every project, every device |
 | `core/database` | mongo-query, mongo-index-diff, redis-get | any machine with a database profile in `~/.config/mongo.toml` or `~/.config/redis.toml` |
+| `core/vault` | vault-projects, vault-recall, vault-open, vault-add, vault-mark, vault-init, vault-bump, vault-check, vault-status, vault-hook, vault-setup | every device; the Obsidian vault is `~/Obsidian/Claude`, or wherever `SHED_VAULT_DIR` points |
 | `agent` | session-stats, transcript-digest, graph-query | any machine with Claude Code transcripts or a graphify graph |
-| `vault` | vault-projects, vault-recall, vault-open, vault-add, vault-mark, vault-init, vault-bump, vault-check, vault-status, vault-hook | any machine that keeps the Obsidian vault (`~/Obsidian/Claude`, or wherever `SHED_VAULT_DIR` points) |
 | `SN` | sls-login, sls-logs, sls-csv, deployed-version, error-trace, meegle-search, meegle-item | the work machine; `sls-login` needs Playwright's Chromium |
 | `SN/lark` | lark-approval, lark-attachments, lark-doc, lark-files, lark-bitable, lark-app-access, lark-login, lark-send | the work machine (also finance-ai, through `--env-file`) |
 | `SN/autorunner` | bdo-incidents (+ `jobs` for its scheduled runs) | the work machine |
@@ -187,16 +187,19 @@ Credentials are per machine as well and never in the repo: `~/.config/lark.env`,
 
 ### The Obsidian vault
 
-The `vault` group reads, writes and checks the Obsidian vault that gives agents memory across sessions. The vault itself is a folder of notes outside this repo (`~/Obsidian/Claude` by default). Everything else ships here: the tools in `tools/vault/`, six `obsidian-*` skills in `skills/vault/`, and the standard docs in `docs/vault/`. Start with `docs/vault/README.md`; `docs/vault/How to Setup.md` holds the one prompt that sets up a machine and wires a project.
+The `core/vault` group reads, writes and checks the Obsidian vault that gives agents memory across sessions. The vault itself is a folder of notes outside this repo (`~/Obsidian/Claude` by default). Everything else ships here: the tools in `tools/core/vault/`, six `obsidian-*` skills in `skills/core/vault/`, and the standard docs in `docs/vault/`. Start with `docs/vault/README.md`; `docs/vault/How to Setup.md` holds the one prompt that sets up a machine and wires a project.
 
 ```sh
 shed vault-projects                              # where the vault is, and its projects
 shed vault-recall --query "gcash split error"    # ranked note hooks for the current folder's project
 shed vault-open --slug <slug>                    # the one note
 shed vault-status                                # docs, project wiring, linked skills, directives
+shed vault-setup --dry-run                       # what this machine's vault side still lacks
 ```
 
-A vault kept somewhere else is named once in `~/.config/shed/vault.env` as `SHED_VAULT_DIR=<path>`, which the terminal, the MCP servers and scheduled jobs all read; `--vault` points a single run at another one, and the tests set the variable. The library the ten tools share lives in `tools/vault/vault-recall/`.
+`shed update` ends by running `shed vault-setup`, which creates the vault folder at the resolved path when there is none, installs Graphify (`uv tool install graphifyy`) and its `/graphify` skill for Claude Code and Codex, writes the Knowledge Graph and Vault Recall directives into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` (replacing a Vault Recall block that still names `ovault`, keeping the old file as `.bak`), and installs the Obsidian app with Homebrew on a Mac, each only when missing. A failed install is reported in the update's output and does not fail the update. A vault kept somewhere other than `~/Obsidian/Claude` must be named in `vault.env` before the first update, or an empty one is created there.
+
+A vault kept somewhere else is named once in `~/.config/shed/vault.env` as `SHED_VAULT_DIR=<path>`, which the terminal, the MCP servers and scheduled jobs all read; `--vault` points a single run at another one, and the tests set the variable. The library the vault tools share lives in `tools/core/vault/vault-recall/`.
 
 ### Meegle setup
 
@@ -267,6 +270,7 @@ Rules:
 - Need a library? `uv add <package>`. Import heavy SDKs lazily inside `run()` so `shed list` stays fast.
 - Add `test_tool.py` beside the tool, loading it through `shed.registry.load_tool`. `uv run pytest` must pass.
 - A tool can also be a thin wrapper around an existing script in its folder, using `sh()`.
+- A tool whose module sets `ON_UPDATE = True` (a top-level assignment, annotated or not) is run by `shed update`, with `dry_run` passed and its other inputs at their defaults, so its `Input` needs a `dry_run` field. Use it only for machine setup that every update should repeat; `vault-setup` is the one that does.
 
 ## Scheduled runs and the dashboard
 
@@ -348,7 +352,7 @@ src/shed/cron.py     jobs, run records, due logic, the launchd agent (`shed cron
 src/shed/ui.py       the localhost dashboard and JSON API (`shed ui`)
 src/shed/lib/        shared helpers: sh(), ToolError, result rendering
 tools/<group>/<name>/  one folder per tool: tool.py + test_tool.py + whatever it needs; the group folder
-                     (core, SN, SN/lark, agent, vault, ...) is what `shed mcp --group` serves and can be left out
+                     (core, core/vault, SN, SN/lark, agent, ...) is what `shed mcp --group` serves and can be left out
 tools/_template/     starting point copied by `shed new`
 skills/<group>/<name>/  SKILL.md only: prose for Claude Code around a tool, linked into ~/.claude/skills
 tests/               host tests (args, CLI, MCP, scaffold)

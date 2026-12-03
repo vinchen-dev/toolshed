@@ -174,12 +174,22 @@ def build_vault(root: Path, repo: Path) -> Path:
     return root
 
 
+KNOWLEDGE_GRAPH = "# Knowledge Graph (graph-first)\nConsult the graph first."
+VAULT_RECALL = '# Vault Recall (obsidian-recall)\nRun `shed vault-recall --query "<keywords>"` first.'
+RUNBOOK_STEP_2 = (
+    "## Step 2 — Ensure the global directives are present\n\n"
+    f"```markdown\n{KNOWLEDGE_GRAPH}\n```\n\n```markdown\n{VAULT_RECALL}\n```\n\n## Step 3 — Next\n"
+)
 SKILL = "---\nname: {name}\ndescription: Use when testing.\n---\n\n# {name}\n"
 
 
 def build_skills(skills: Path) -> Path:
     """Two vault skills and one of another group, as the shed lays them out."""
-    for group, name in (("vault", "obsidian-audit"), ("vault", "obsidian-recall"), ("core", "agent-status")):
+    for group, name in (
+        ("core/vault", "obsidian-audit"),
+        ("core/vault", "obsidian-recall"),
+        ("core", "agent-status"),
+    ):
         (skills / group / name).mkdir(parents=True)
         (skills / group / name / "SKILL.md").write_text(SKILL.format(name=name), encoding="utf-8")
     return skills
@@ -192,7 +202,8 @@ def build_kit(kit: Path) -> Path:
     (kit / "VERSIONS.md").write_text(VERSIONS, encoding="utf-8")
     (kit / "Home.md").write_text("# Home\n\nThe page a new vault starts with.\n", encoding="utf-8")
     (kit / "graphify-obsidian-setup.md").write_text(
-        '---\ndoc_version: "1.11.0"\naligns_with_format: "2.6.0"\n---\n\n# Runbook\n', encoding="utf-8"
+        '---\ndoc_version: "1.11.0"\naligns_with_format: "2.6.0"\n---\n\n# Runbook\n\n' + RUNBOOK_STEP_2,
+        encoding="utf-8",
     )
     (kit / "How to Setup.md").write_text('---\nmirrors_setup: "1.11.0"\n---\n\n# How\n', encoding="utf-8")
     (kit / "versions" / "format.md").write_text("# log\n\n### 2.6.0 — 2026-08-02\n- x\n", encoding="utf-8")

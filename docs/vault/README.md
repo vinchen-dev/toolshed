@@ -9,7 +9,7 @@ An Obsidian vault that gives Claude Code and Codex persistent memory across sess
 
 Each project gets its own folder with typed notes (specs, decisions, knowledge, investigations). The active agent reads only what it needs per session. At the end of a session, `/obsidian-audit` captures what's worth keeping as atomic notes linked from the project hub.
 
-**Two places, on purpose.** The **vault** is a folder of notes and nothing else (`Projects/`, `Home.md`, Obsidian's own settings); it lives wherever the machine keeps it. Everything that reads, writes and checks it ships with **tool-shed**: the `shed vault-*` tools (`tools/vault/`), six skills (`skills/vault/`) and the standard docs in this folder. Updating the tooling is a `git pull` of tool-shed and never touches the notes.
+**Two places, on purpose.** The **vault** is a folder of notes and nothing else (`Projects/`, `Home.md`, Obsidian's own settings); it lives wherever the machine keeps it. Everything that reads, writes and checks it ships with **tool-shed**: the `shed vault-*` tools (`tools/core/vault/`), six skills (`skills/core/vault/`) and the standard docs in this folder. Updating the tooling is a `git pull` of tool-shed and never touches the notes.
 
 > **New project, in a hurry?** If this machine is already set up, open your agent in the new repo and type **`/obsidian-setup`** — it finds your vault and creates + populates the project's folder for you, no commands to run by hand. First time on this machine? Install an agent ([step 1](#1-install-an-agent--the-only-manual-step)), then paste the prompt from [How to Setup.md](How%20to%20Setup.md) — the agent installs everything else.
 
@@ -152,13 +152,14 @@ One group of tools for every way an agent (or you) touches the vault. Each maps 
 | `shed vault-bump` | Stamp hubs with the registry's `format_version` / `setup_version` |
 | `shed vault-check` | Lint hubs and notes against `FORMAT.md` |
 | `shed vault-status` | Version docs, per-project wiring, linked skills, global directives |
+| `shed vault-setup` | Set up this machine's vault side when missing: the vault folder, Graphify and its skill, the global directives, the Obsidian app; `shed update` runs it |
 | `shed vault-hook` | Make a repo's graphify commit hook re-export the graph into the vault |
 
 Skills are linked with `shed skills link`, like every other skill of the shed.
 
 ## Skills
 
-Six skills ship **with the shed** (a seventh, `/graphify`, comes from `graphify install`, which the agent runs during setup). They live in `skills/vault/` — the source of truth — and `shed skills link` links them into `~/.claude/skills/` (Claude Code); `shed skills link ~/.agents/skills` does the same for Codex. `shed update` links the Claude Code ones for you, and a link needs no refreshing after a pull.
+Six skills ship **with the shed** (a seventh, `/graphify`, comes from `graphify install`, which the agent runs during setup). They live in `skills/core/vault/` — the source of truth — and `shed skills link` links them into `~/.claude/skills/` (Claude Code); `shed skills link ~/.agents/skills` does the same for Codex. `shed update` links the Claude Code ones for you, and a link needs no refreshing after a pull.
 
 | Skill | Trigger | What it does |
 |---|---|---|
@@ -180,8 +181,8 @@ tool-shed/
 │   ├── graphify-obsidian-setup.md   # the setup runbook an agent follows
 │   ├── How to Setup.md              # the one prompt that starts it
 │   └── Home.md                      # the landing page a new vault starts with
-├── skills/vault/                    # the six obsidian-* skills
-└── tools/vault/                     # the shed vault-* tools
+├── skills/core/vault/               # the six obsidian-* skills
+└── tools/core/vault/                # the shed vault-* tools
 
 ~/Obsidian/Claude/                   # the vault (or wherever SHED_VAULT_DIR points)
 ├── Home.md                          # landing page
