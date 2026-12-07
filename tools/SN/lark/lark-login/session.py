@@ -24,6 +24,10 @@ NO_SESSION = "No Lark sign-in yet; run `shed lark-login`"
 ENDED = "Lark sign-in ended; run `shed lark-login`"
 
 
+class SignInNeeded(ToolError):
+    """There is no sign-in, or it has ended: only the owner running `shed lark-login` gets past this."""
+
+
 class Refused(Exception):
     """Lark answered the token call with an error code."""
 
@@ -76,20 +80,24 @@ def _unsaved(path: Path, error: OSError) -> ToolError:
     return ToolError(f"Could not save the Lark sign-in to {path} ({why}); run `shed lark-login` again")
 
 
+def write_owner_only(path: Path, text: str) -> None:
+    """Write a file owner-only and swap it in whole, so a reader never sees half a file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def save(session: Session) -> None:
-    """Write the session owner-only and swap it in whole, so a reader never sees half a file."""
     path = session_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-        try:
-            with os.fdopen(fd, "w") as handle:
-                os.fchmod(handle.fileno(), 0o600)
-                handle.write(session.model_dump_json())
-            os.replace(tmp, path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        write_owner_only(path, session.model_dump_json())
     except OSError as exc:
         raise _unsaved(path, exc) from exc
 
@@ -169,7 +177,7 @@ def from_grant(grant: dict[str, Any], *, open_id: str, name: str) -> Session:
 
 def _renew(saved: Session, app_id: str, app_secret: str) -> Session:
     if not can_renew(saved):
-        raise ToolError(ENDED)
+        raise SignInNeeded(ENDED)
     try:
         grant = exchange(
             {
@@ -180,7 +188,7 @@ def _renew(saved: Session, app_id: str, app_secret: str) -> Session:
             }
         )
     except Refused as exc:
-        raise ToolError(ENDED) from exc
+        raise SignInNeeded(ENDED) from exc
     except Unreachable as exc:
         raise ToolError(
             f"Cannot reach Lark to renew the sign-in ({exc}); "
@@ -195,7 +203,7 @@ def require() -> Session:
     """The saved session, or the error that names the sign-in command."""
     saved = load()
     if saved is None:
-        raise ToolError(NO_SESSION)
+        raise SignInNeeded(NO_SESSION)
     return saved
 
 

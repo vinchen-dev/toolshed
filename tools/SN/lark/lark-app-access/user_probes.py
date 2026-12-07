@@ -20,8 +20,10 @@ USER_HINTS = {
     "user-groups": "im:chat:read",
     "user-read-group": READ_HINT,
     "user-search-mentions": "search:message",
+    "user-read-message": READ_HINT,
     "user-reactions": "im:message.reactions:read",
     "user-thread": READ_HINT,
+    "user-members": "im:chat.members:read",
     "bot-file-download": (
         "im:message:readonly on the personal bot (im:message.group_msg if it cannot list the group)"
     ),
@@ -31,6 +33,8 @@ GROUP_PAGES = 10
 GROUP_PAGE_SIZE = 100
 SAMPLE = 20
 MESSAGES = "/im/v1/messages"
+# What lark-inbox needs from one message to describe a mention; body is left out so no text is kept.
+MESSAGE_FIELDS = ("chat_id", "sender", "create_time", "mentions")
 SEARCH = f"/search/v2/message?user_id_type=open_id&page_size={SAMPLE}"
 
 
@@ -70,7 +74,7 @@ def skipped(capability: str, target: str | None, detail: str) -> Probe:
 
 
 class _Probes:
-    """One run of the six probes: the two clients, and what earlier probes found for later ones."""
+    """One run of the probes: the two clients, and what earlier probes found for later ones."""
 
     def __init__(self, user: Any, bot: Any, lark_error: type[Exception]) -> None:
         import httpx
@@ -169,17 +173,39 @@ class _Probes:
 
         return self.attempt("user-search-mentions", open_id, call)
 
+    def _read_ids(self) -> list[str]:
+        return [str(m["message_id"]) for m in self.messages if m.get("message_id")]
+
+    def _no_message(self) -> str:
+        answered = self.read_group_label is not None or self.searched
+        why = (
+            "the group and the search gave none"
+            if answered
+            else "reading the group and the search both failed"
+        )
+        return f"no message to use: {why}"
+
+    def read_message(self) -> Probe:
+        """One message by its id, preferring one the mention search found: it may sit in any group."""
+        capability = "user-read-message"
+        ids = self.found + self._read_ids()
+        if not ids:
+            return skipped(capability, None, self._no_message())
+
+        def call() -> str:
+            path = f"{MESSAGES}/{quote(ids[0], safe='')}"
+            items = _items(_data(self.user.get(path)))
+            if not items:
+                raise self.lark_error(f"GET {path}: no message in the answer")
+            return f"{len(items)} message with {', '.join(f for f in MESSAGE_FIELDS if items[0].get(f))}"
+
+        return self.attempt(capability, ids[0], call)
+
     def reactions(self) -> Probe:
         capability = "user-reactions"
-        ids = [str(m["message_id"]) for m in self.messages if m.get("message_id")] + self.found
+        ids = self._read_ids() + self.found
         if not ids:
-            answered = self.read_group_label is not None or self.searched
-            why = (
-                "the group and the search gave none"
-                if answered
-                else "reading the group and the search both failed"
-            )
-            return skipped(capability, None, f"no message to use: {why}")
+            return skipped(capability, None, self._no_message())
 
         def call() -> str:
             path = f"{MESSAGES}/{quote(ids[0], safe='')}/reactions"
@@ -206,6 +232,21 @@ class _Probes:
             return f"{len(_items(_data(self.user.get(MESSAGES, params))))} messages in the thread"
 
         return self.attempt(capability, thread_id, call)
+
+    def members(self, value: str | None) -> Probe:
+        """The member list of the group that was read, which is where lark-inbox finds a sender's name."""
+        capability = "user-members"
+        try:
+            chat_id, label = self.resolve(value, "--group")
+        except _Skip as skip:
+            return skipped(capability, value, str(skip))
+
+        def call() -> str:
+            path = f"/im/v1/chats/{quote(chat_id, safe='')}/members"
+            params = {"member_id_type": "open_id", "page_size": SAMPLE}
+            return f"{len(_items(_data(self.user.get(path, params))))} members"
+
+        return self.attempt(capability, label, call)
 
     def download(self, value: str | None) -> Probe:
         capability = "bot-file-download"
@@ -248,18 +289,20 @@ class _Probes:
 def run(
     user: Any, bot: Any, lark_error: type[Exception], owner: Any, group: str | None, private_group: str | None
 ) -> list[Probe]:
-    """The six probes in order: five as the owner, then one image download as the personal bot."""
+    """The eight probes in order: seven as the owner, then one image download as the personal bot."""
     probes = _Probes(user, bot, lark_error)
     return [
         probes.attempt("user-groups", owner.name, probes.list_groups),
         probes.read_group(group),
         probes.search(owner.open_id),
+        probes.read_message(),
         probes.reactions(),
         probes.thread(),
+        probes.members(group),
         probes.download(private_group),
     ]
 
 
 def unprobed(detail: str) -> list[Probe]:
-    """All six probes as not-probed, for a run whose bot credentials were refused."""
+    """Every user probe as not-probed, for a run whose bot credentials were refused."""
     return [skipped(capability, None, detail) for capability in USER_CAPABILITIES]

@@ -1,0 +1,198 @@
+"""Read Lark as the owner for the inbox: the search for messages that @ them, one message by its id, and
+the group and member names that describe it."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote
+
+from shed.registry import load_tool_module
+
+PAGE_SIZE = 100
+# Lark's documentation allows a hundred ids a page; the real tenant refuses more than fifty (2026-12-07).
+SEARCH_PAGE_SIZE = 50
+SEARCH_PAGES = 20
+NAME_PAGES = 10
+SEARCH = f"/search/v2/message?user_id_type=open_id&page_size={SEARCH_PAGE_SIZE}"
+MESSAGES = "/im/v1/messages"
+CHATS = "/im/v1/chats"
+RECALLED_CODE = 230110  # Lark: "Action unavailable as the message has been deleted"
+NO_MESSAGE = "Lark returned no message"
+REASON_WIDTH = 160
+MEMBERS_HINT = "enable im:chat.members:read on the personal bot, then run `shed lark-login`"
+
+
+class Refused(Exception):
+    """Lark answered a read with its own error code."""
+
+    def __init__(self, code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
+
+    @property
+    def said(self) -> str:
+        """Lark's own words for the refusal, without the request it answered."""
+        words = self.detail.split("msg=", 1)[-1].strip()
+        return words if len(words) <= REASON_WIDTH else words[: REASON_WIDTH - 1] + "…"
+
+
+class Unreachable(Exception):
+    """Lark could not be reached, or did not answer as Lark."""
+
+
+@dataclass(frozen=True, slots=True)
+class Message:
+    message_id: str
+    chat_id: str
+    sender_id: str
+    from_bot: bool
+    at: int
+    """When it was sent, in epoch seconds."""
+    in_thread: bool
+    recalled: bool
+    kind: str
+    content: str
+    """The body as Lark stores it: a JSON string whose shape depends on `kind`."""
+    mentioned: dict[str, str]
+    """Mention placeholder to the name it stands for."""
+    mentioned_ids: frozenset[str]
+
+
+def _table(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _data(body: Any) -> dict[str, Any]:
+    return _table(_table(body).get("data"))
+
+
+def _items(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [item for item in data.get("items") or [] if isinstance(item, dict)]
+
+
+def _message(item: dict[str, Any]) -> Message:
+    sender = _table(item.get("sender"))
+    named = [m for m in item.get("mentions") or [] if isinstance(m, dict)]
+    created = str(item.get("create_time") or "0")
+    return Message(
+        message_id=str(item.get("message_id") or ""),
+        chat_id=str(item.get("chat_id") or ""),
+        sender_id=str(sender.get("id") or ""),
+        from_bot=sender.get("sender_type") == "app",
+        at=int(created) // 1000 if created.isdigit() else 0,
+        in_thread=bool(item.get("thread_id")),
+        recalled=bool(item.get("deleted")),
+        kind=str(item.get("msg_type") or ""),
+        content=str(_table(item.get("body")).get("content") or ""),
+        mentioned={str(m.get("key") or ""): str(m.get("name") or "") for m in named},
+        mentioned_ids=frozenset(str(m.get("id") or "") for m in named),
+    )
+
+
+class Reader:
+    """Lark as the owner. Every call is a read, and a failure is either Refused or Unreachable."""
+
+    def __init__(self, client: Any, lark_error: type[Exception]) -> None:
+        self._client = client
+        self._lark_error = lark_error
+
+    def _ask(self, call: Callable[[], Any]) -> dict[str, Any]:
+        import httpx
+
+        try:
+            return _data(call())
+        except self._lark_error as exc:
+            code = load_tool_module("lark-app-access").code_of(exc)
+            if code is None:
+                raise Unreachable(str(exc)) from exc
+            raise Refused(code, str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise Unreachable(type(exc).__name__) from exc
+
+    def search(self, open_id: str, start: int, end: int) -> tuple[list[str], bool]:
+        """Ids of the group messages between two times that @ the owner, and whether every page was read.
+
+        Both ends are always sent: the real tenant ignores a start time that comes without an end time.
+        """
+        body = {
+            "query": "",
+            "at_chatter_ids": [open_id],
+            "chat_type": "group_chat",
+            "start_time": str(start),
+            "end_time": str(end),
+        }
+        ids: dict[str, None] = {}
+        token = ""
+        for _ in range(SEARCH_PAGES):
+            path = f"{SEARCH}&page_token={quote(token, safe='')}" if token else SEARCH
+            data = self._ask(lambda path=path: self._client.post(path, body))
+            ids.update(dict.fromkeys(str(item) for item in data.get("items") or []))
+            token = str(data.get("page_token") or "")
+            if not data.get("has_more") or not token:
+                return list(ids), True
+        return list(ids), False
+
+    def message(self, message_id: str) -> Message:
+        path = f"{MESSAGES}/{quote(message_id, safe='')}"
+        items = _items(self._ask(lambda: self._client.get(path)))
+        if not items:
+            raise Refused(0, f"GET {path} failed: code=0 msg={NO_MESSAGE}")
+        return _message(items[0])
+
+    def _names(self, path: str, params: dict[str, Any], key: str) -> dict[str, str]:
+        """Id to name from a paged list, bounded so one huge group cannot hold a run."""
+        names: dict[str, str] = {}
+        token = ""
+        for _ in range(NAME_PAGES):
+            page = {**params, "page_size": PAGE_SIZE, **({"page_token": token} if token else {})}
+            data = self._ask(lambda page=page: self._client.get(path, page))
+            names.update({str(i[key]): str(i.get("name") or "") for i in _items(data) if i.get(key)})
+            token = str(data.get("page_token") or "")
+            if not data.get("has_more") or not token:
+                break
+        return names
+
+    def groups(self) -> dict[str, str]:
+        """Chat id to name for the groups the owner is in."""
+        return self._names(CHATS, {}, "chat_id")
+
+    def members(self, chat_id: str) -> dict[str, str]:
+        """Open id to name for one group's members."""
+        path = f"{CHATS}/{quote(chat_id, safe='')}/members"
+        return self._names(path, {"member_id_type": "open_id"}, "member_id")
+
+
+class Names:
+    """Group and sender names for one run's mentions, asked of Lark once each and only when needed."""
+
+    def __init__(self, reader: Reader) -> None:
+        self._reader = reader
+        self._groups: dict[str, str] | None = None
+        self._members: dict[str, dict[str, str]] = {}
+        self._members_refused = False
+        self.notes: list[str] = []
+
+    def group(self, chat_id: str) -> str:
+        if self._groups is None:
+            try:
+                self._groups = self._reader.groups()
+            except Refused as exc:
+                self._groups = {}
+                self.notes.append(f"Group names could not be read ({exc.said})")
+        return self._groups.get(chat_id) or "a group"
+
+    def sender(self, message: Message) -> str:
+        if message.from_bot:
+            return "a bot"
+        if message.chat_id not in self._members and not self._members_refused:
+            try:
+                self._members[message.chat_id] = self._reader.members(message.chat_id)
+            except Refused as exc:
+                self._members_refused = True
+                codes = load_tool_module("lark-app-access").PERMISSION_CODES
+                hint = f"; {MEMBERS_HINT}" if exc.code in codes else ""
+                self.notes.append(f"Sender names could not be read ({exc.said}){hint}")
+        return self._members.get(message.chat_id, {}).get(message.sender_id) or "someone"

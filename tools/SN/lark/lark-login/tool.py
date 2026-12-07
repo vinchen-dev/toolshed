@@ -31,6 +31,7 @@ ENV_FILE = Path.home() / ".config" / "lark-personal.env"
 AUTHORIZE_URL = "https://accounts.larksuite.com/open-apis/authen/v1/authorize"
 CALLBACK_PORT = 8766
 # Only what the probes in lark-app-access use; asking for one the personal bot lacks fails the sign-in.
+# The last one reads a group's members, which is where lark-inbox finds the name of who mentioned the owner.
 USER_SCOPES = (
     "offline_access",
     "im:chat:read",
@@ -38,6 +39,7 @@ USER_SCOPES = (
     "im:message.group_msg:get_as_user",
     "im:message.reactions:read",
     "search:message",
+    "im:chat.members:read",
 )
 AGAIN = "run `shed lark-login` again"
 State = Literal["none", "live", "renewable", "ended"]

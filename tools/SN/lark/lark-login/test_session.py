@@ -110,7 +110,7 @@ def test_a_renewal_lark_refuses_ends_the_sign_in_and_keeps_the_file(
     saved(access_expires_at=NOW - 10)
     before = session_file.read_bytes()
     exchange.answer = session.Refused("20037", "The refresh token has expired.")
-    with pytest.raises(ToolError) as caught:
+    with pytest.raises(session.SignInNeeded) as caught:
         token()
     assert str(caught.value) == ENDED
     assert session_file.read_bytes() == before
@@ -292,7 +292,7 @@ def test_the_user_client_uses_a_token_it_is_handed_before_any_session_exists() -
 
 
 def test_a_missing_or_unreadable_sign_in_names_the_command(session_file: Path) -> None:
-    with pytest.raises(ToolError) as missing:
+    with pytest.raises(session.SignInNeeded) as missing:
         token()
     assert str(missing.value) == "No Lark sign-in yet; run `shed lark-login`"
     session_file.parent.mkdir(parents=True)

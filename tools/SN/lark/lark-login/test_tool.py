@@ -116,7 +116,7 @@ GRANT = {
 AUTHORIZE = "https://accounts.larksuite.com/open-apis/authen/v1/authorize"
 DEFAULT_SCOPES = (
     "offline_access im:chat:read im:message:readonly im:message.group_msg:get_as_user "
-    "im:message.reactions:read search:message"
+    "im:message.reactions:read search:message im:chat.members:read"
 )
 
 

@@ -71,6 +71,16 @@ class FakeClient:
 
 IMAGE_MESSAGE = {"message_id": "om_img", "msg_type": "image", "body": {"content": '{"image_key":"img_v2_1"}'}}
 PRIVATE = {"data": {"items": [text("om_t", "hi"), IMAGE_MESSAGE]}}
+ONE_MESSAGE = "/im/v1/messages/om_9"
+MEMBERS = "/im/v1/chats/oc_team/members"
+MENTION = text(
+    "om_9",
+    "PRIVATE-WORDS @_user_1 look",
+    chat_id="oc_ops",
+    create_time="1765000000000",
+    sender={"id": "ou_colleague", "id_type": "open_id", "sender_type": "user"},
+    mentions=[{"key": "@_user_1", "id": "ou_owner", "name": "Owner"}],
+)
 
 
 def as_owner(private: Any = PRIVATE, **changes: Any) -> FakeClient:
@@ -99,6 +109,16 @@ def as_owner(private: Any = PRIVATE, **changes: Any) -> FakeClient:
         },
         MESSAGES: messages,
         SEARCH: {"data": {"items": ["om_9", "om_8"]}},
+        ONE_MESSAGE: {"data": {"items": [MENTION]}},
+        MEMBERS: {
+            "data": {
+                "items": [
+                    {"member_id": "ou_colleague", "name": "PRIVATE-NAME Colleague"},
+                    {"member_id": "ou_owner", "name": "Owner"},
+                ],
+                "has_more": False,
+            }
+        },
         "/im/v1/messages/om_1/reactions": {"data": {"items": [{"reaction_id": "r1"}]}},
     }
     return FakeClient({**answers, **changes})
@@ -169,7 +189,7 @@ def test_every_probe_answers_and_no_message_text_is_kept(
         "10 bytes (image), listed as the owner",
     )
     assert [path for _, path, _ in bot.calls] == [APP_INFO, IMAGE]
-    assert report.summary == "6 ok, 0 scope missing, 0 errors, 5 not probed"
+    assert report.summary == "8 ok, 0 scope missing, 0 errors, 5 not probed"
     assert "PRIVATE-WORDS" not in report.model_dump_json()
     assert (user.closed, bot.closed) == (True, True)
     rendered = module.render(report)
@@ -198,9 +218,35 @@ def test_the_search_asks_for_group_messages_that_mention_the_owner(
     assert ("POST", SEARCH, body) in user.calls
 
 
+def test_a_message_the_mention_search_found_is_read_by_its_id_as_the_owner(
+    signed_in: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    user = as_owner()
+    report, by = probe(monkeypatch, tmp_path, user, as_bot())
+    assert shown(by, "user-read-message") == (
+        "ok",
+        "om_9",
+        "1 message with chat_id, sender, create_time, mentions",
+    )
+    assert ("GET", ONE_MESSAGE, None) in user.calls
+    assert "PRIVATE-WORDS" not in report.model_dump_json()
+
+
+def test_the_members_of_the_group_that_was_read_are_listed_as_the_owner(
+    signed_in: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    user = as_owner()
+    report, by = probe(monkeypatch, tmp_path, user, as_bot())
+    assert shown(by, "user-members") == ("ok", "Team Alpha", "2 members")
+    assert ("GET", MEMBERS, {"member_id_type": "open_id", "page_size": 20}) in user.calls
+    assert "PRIVATE-NAME" not in report.model_dump_json()
+
+
 @pytest.mark.parametrize(
     ("refused", "capability", "hint", "still_ok"),
     [
+        (ONE_MESSAGE, "user-read-message", READ_HINT, "user-reactions"),
+        (MEMBERS, "user-members", "im:chat.members:read", "user-thread"),
         ("/im/v1/chats", "user-groups", "im:chat:read", "user-search-mentions"),
         (SEARCH, "user-search-mentions", "search:message", "user-reactions"),
         ("/im/v1/messages/om_1/reactions", "user-reactions", "im:message.reactions:read", "user-thread"),
@@ -245,11 +291,9 @@ def test_with_no_message_from_either_source_the_reactions_probe_says_so(
 ) -> None:
     user = as_owner(**{MESSAGES: refusal(MESSAGES), SEARCH: refusal(SEARCH)})
     _, by = probe(monkeypatch, tmp_path, user, as_bot())
-    assert shown(by, "user-reactions") == (
-        "not-probed",
-        None,
-        "no message to use: reading the group and the search both failed",
-    )
+    nothing = ("not-probed", None, "no message to use: reading the group and the search both failed")
+    assert shown(by, "user-reactions") == nothing
+    assert shown(by, "user-read-message") == nothing
 
 
 def test_a_thread_refusal_and_a_missing_thread_are_told_apart(
@@ -316,6 +360,7 @@ def test_a_chat_id_works_when_the_group_list_failed_and_nothing_else_does(
         None,
         "no group to read: the group list failed, pass --group <chat id>",
     )
+    assert by["user-members"].detail == "no group to read: the group list failed, pass --group <chat id>"
     assert by["bot-file-download"].detail == (
         "no group to read: the group list failed, pass --private-group <chat id>"
     )
@@ -375,7 +420,7 @@ def test_user_probes_need_a_saved_sign_in(
     assert str(caught.value) == "No Lark sign-in yet; run `shed lark-login`"
 
 
-def test_a_refused_tenant_token_leaves_all_eleven_probes_unprobed(
+def test_a_refused_tenant_token_leaves_all_thirteen_probes_unprobed(
     signed_in: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     user, bot = as_owner(), as_bot()
@@ -384,7 +429,7 @@ def test_a_refused_tenant_token_leaves_all_eleven_probes_unprobed(
     )
     report, _ = probe(monkeypatch, tmp_path, user, bot)
     assert report.token_ok is False
-    assert [p.status for p in report.probes] == ["not-probed"] * 11
+    assert [p.status for p in report.probes] == ["not-probed"] * 13
     assert user.calls == []
 
 
@@ -400,7 +445,7 @@ def test_a_long_group_list_stops_at_a_thousand_and_the_run_stays_bounded(
     _, by = probe(monkeypatch, tmp_path, user, bot, group="oc_team", private_group="oc_private")
     assert by["user-groups"].detail == "1000 groups, stopped at 1000"
     lark_calls = [call for call in user.calls + bot.calls if call[1] != APP_INFO]
-    assert len(lark_calls) == 16
+    assert len(lark_calls) == 18
 
 
 @pytest.mark.parametrize(

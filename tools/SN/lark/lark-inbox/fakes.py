@@ -1,0 +1,217 @@
+"""Test doubles for lark-inbox: Lark as the owner, the personal bot inside lark-send, and the world that
+holds both with the clock."""
+
+from __future__ import annotations
+
+import html
+import importlib
+import json
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from shed import ToolContext, ToolError
+from shed.registry import load_tool_module
+
+from .tool import TOOL
+
+login = load_tool_module("lark-login")
+session = importlib.import_module(f"{login.__package__}.session")
+lark = importlib.import_module(f"{load_tool_module('lark-approval').__package__}.lark_client")
+
+NOW = 1_765_000_000  # 2025-12-06 13:46:40 in Manila
+MINUTE, HOUR, DAY = 60, 3600, 86400
+SEND_LIST = (
+    '[send]\ndefault = "Owner and bot"\n\n[[send.chats]]\nname = "Owner and bot"\nchat_id = "oc_private"\n'
+)
+OPS_LINK = "https://applink.larksuite.com/client/chat/open?openChatId=oc_ops"
+SEARCH = "/search/v2/message?user_id_type=open_id&page_size=50"
+
+
+def mention(
+    message_id: str,
+    words: str = "@_user_1 please look",
+    *,
+    at: int = NOW - MINUTE,
+    chat: str = "oc_ops",
+    sender: str = "ou_colleague",
+    sender_type: str = "user",
+    **more: Any,
+) -> dict[str, Any]:
+    """One message that names the owner, as Lark returns it by its id."""
+    return {
+        "message_id": message_id,
+        "msg_type": "text",
+        "create_time": str(at * 1000),
+        "chat_id": chat,
+        "sender": {"id": sender, "id_type": "open_id", "sender_type": sender_type},
+        "body": {"content": json.dumps({"text": words})},
+        "mentions": [{"key": "@_user_1", "id": "ou_owner", "id_type": "open_id", "name": "Owner"}],
+        **more,
+    }
+
+
+class FakeLark:
+    """Lark as the owner sees it: the messages that mention them, their groups and those groups' members.
+
+    A message, the group list, the member list or the search may be an exception, which is then raised;
+    a message set to None is answered with nothing.
+    """
+
+    def __init__(self) -> None:
+        self.messages: dict[str, Any] = {}
+        self.groups: Any = {"oc_ops": "Ops", "oc_team": "Team Alpha", "oc_private": "Owner and bot"}
+        self.members: Any = {"ou_colleague": "Colleague", "ou_owner": "Owner"}
+        self.search: Exception | None = None
+        self.honours_window = True
+        self.calls: list[tuple[str, str, Any]] = []
+
+    def add(self, *messages: dict[str, Any]) -> None:
+        for message in messages:
+            self.messages[message["message_id"]] = message
+
+    def _found(self, asked: dict[str, Any]) -> list[str]:
+        """Ids of the messages inside the search's window; one Lark will not show has no time.
+
+        As the real tenant does (seen 2026-12-07), a search without both ends of the window is not
+        narrowed by time at all, and a page larger than fifty is refused.
+        """
+        if not self.honours_window or "start_time" not in asked or "end_time" not in asked:
+            return list(self.messages)
+        start, end = int(asked["start_time"]), int(asked["end_time"])
+        return [
+            message_id
+            for message_id, message in self.messages.items()
+            if not isinstance(message, dict) or start <= int(message["create_time"]) // 1000 <= end
+        ]
+
+    def post(self, path: str, json: dict[str, Any] | None = None) -> Any:
+        self.calls.append(("POST", path, json))
+        if self.search is not None:
+            raise self.search
+        query = parse_qs(urlsplit(path).query)
+        size = int(query["page_size"][0])
+        if size > 50:
+            raise lark.LarkError(f"POST {path} failed: code=1278001 msg=invalid param")
+        ids = self._found(json or {})
+        at = int(query.get("page_token", ["0"])[0])
+        more = at + size < len(ids)
+        return {
+            "data": {
+                "items": ids[at : at + size],
+                "has_more": more,
+                "page_token": str(at + size) if more else "",
+            }
+        }
+
+    def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        self.calls.append(("GET", path, params))
+        if path == "/im/v1/chats":
+            answer, key = self.groups, "chat_id"
+        elif path.endswith("/members"):
+            answer, key = self.members, "member_id"
+        else:
+            answer, key = self.messages[path.rsplit("/", 1)[1]], ""
+        if isinstance(answer, Exception):
+            raise answer
+        if key:
+            items = [{key: one, "name": name} for one, name in answer.items()]
+        else:
+            items = [] if answer is None else [answer]
+        return {"data": {"items": items, "has_more": False}}
+
+    def close(self) -> None:
+        pass
+
+
+class FakeBot:
+    """Stands in for the personal bot's client inside lark-send: records each post, or raises."""
+
+    def __init__(self) -> None:
+        self.posts: list[dict[str, Any]] = []
+        self.failure: Exception | None = None
+
+    def make_client(self, app_id: str, app_secret: str) -> FakeBot:
+        return self
+
+    def post(self, path: str, json: dict[str, Any] | None = None) -> Any:
+        if self.failure is not None:
+            raise self.failure
+        self.posts.append(json or {})
+        return {"code": 0, "data": {"message_id": f"om_sent_{len(self.posts)}"}}
+
+    def close(self) -> None:
+        pass
+
+    def sent(self) -> list[tuple[str, str, str]]:
+        """(chat id, title, text as the owner reads it) of each message posted."""
+        out = []
+        for body in self.posts:
+            content = json.loads(body["content"])["en_us"]
+            out.append(
+                (body["receive_id"], content["title"], html.unescape(content["content"][0][0]["text"]))
+            )
+        return out
+
+
+class World:
+    """Everything outside the tool: Lark as the owner, the personal bot, the clock and the files."""
+
+    def __init__(self, folder: Path) -> None:
+        self.lark = FakeLark()
+        self.bot = FakeBot()
+        self.now = NOW
+        self.folder = folder
+        self.logs: list[str] = []
+
+    def run(self, **flags: Any) -> tuple[Any, str]:
+        result = TOOL.run(TOOL.input(**flags), ToolContext(cwd=self.folder, log=self.logs.append))
+        assert TOOL.render is not None
+        return result, TOOL.render(result)
+
+
+def sign_in(access_expires_at: int = 4_000_000_000, refresh_expires_at: int = 4_000_600_000) -> None:
+    session.save(
+        session.Session(
+            access_token="ACCESS-SECRET",
+            refresh_token="REFRESH-SECRET",
+            access_expires_at=access_expires_at,
+            refresh_expires_at=refresh_expires_at,
+            open_id="ou_owner",
+            name="Owner",
+            scopes=["offline_access"],
+            saved_at=1_764_000_000,
+        )
+    )
+
+
+def reads(world: World) -> list[str]:
+    """The paths the tool read as the owner, the search aside."""
+    return [path for method, path, _ in world.lark.calls if method == "GET"]
+
+
+def begun(world: World) -> None:
+    """Alerts began a minute ago, with no mention there at the time."""
+    world.run(notify=True)
+    world.now += MINUTE
+
+
+def refusal(code: int, said: str) -> Exception:
+    return lark.LarkError(f"GET /im/v1/x failed: code={code} msg={said}")
+
+
+def failed(world: World, **flags: Any) -> str:
+    with pytest.raises(ToolError) as caught:
+        world.run(**flags)
+    return str(caught.value)
+
+
+def snippets(world: World) -> list[str]:
+    """The snippet line of each single mention alert posted."""
+    return [text.splitlines()[1] for _, _, text in world.bot.sent()]
+
+
+def searched(world: World) -> list[tuple[str, Any]]:
+    return [(path, body) for method, path, body in world.lark.calls if method == "POST"]

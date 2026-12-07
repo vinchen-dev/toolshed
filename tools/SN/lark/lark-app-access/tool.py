@@ -5,8 +5,8 @@ that was given a target (an approval code, a docx, a Drive folder, a wiki page, 
 each answer as ok, scope-missing or error. Nothing is written. Lark has no account-free endpoint that
 lists granted scopes, so probing is how a missing scope shows up before a real tool fails on it.
 
-With --user it runs as the personal bot in ~/.config/lark-personal.env and adds six probes for the Lark
-message tools (user_probes.py): five reads as the signed-in owner and one image download as that bot.
+With --user it runs as the personal bot in ~/.config/lark-personal.env and adds eight probes for the Lark
+message tools (user_probes.py): seven reads as the signed-in owner and one image download as that bot.
 """
 
 from __future__ import annotations
@@ -109,12 +109,16 @@ def make_user_client(app_id: str, app_secret: str) -> Any:
     return _session().user_client(app_id, app_secret)
 
 
+def code_of(error: Exception) -> int | None:
+    """Lark's own error code inside a failed call's message, or None when Lark did not answer with one."""
+    match = _CODE_RE.search(str(error))
+    return int(match.group(1)) if match else None
+
+
 def classify(error: Exception) -> tuple[Status, str]:
     """scope-missing for Lark's permission codes or a permission/scope message, else error."""
     text = str(error)
-    match = _CODE_RE.search(text)
-    code = int(match.group(1)) if match else None
-    if code in PERMISSION_CODES or re.search(r"permission|scope", text, re.IGNORECASE):
+    if code_of(error) in PERMISSION_CODES or re.search(r"permission|scope", text, re.IGNORECASE):
         return "scope-missing", text
     return "error", text
 
@@ -283,8 +287,8 @@ TOOL = Tool(
         "capability given a target (approval code, docx, Drive folder, wiki page, Base), each classified as "
         "ok, scope-missing or error. Use it before a Lark tool fails with a permission error, or after "
         "adding scopes to the app. With --user it also probes what the owner's Lark sign-in can read "
-        "(groups, messages, a thread, mentions, reactions) and one image download as the personal bot. "
-        "Read-only."
+        "(groups, messages, one message by its id, a thread, mentions, reactions, a member list) and one "
+        "image download as the personal bot. Read-only."
     ),
     input=Input,
     run=run,
@@ -295,5 +299,5 @@ TOOL = Tool(
         "shed lark-app-access --folder FldTok12345 --env-file ~/work/finance-ai/.env --json",
         'shed lark-app-access --user --group "Team Alpha" --private-group "Me and my bot"',
     ),
-    version="0.2.0",
+    version="0.3.0",
 )
