@@ -796,6 +796,7 @@ def tools_page(tools_dir: Path) -> str:
 # --- tool views -----------------------------------------------------------------------------------
 
 ViewFn = Callable[[str, Sequence[RunRecord], datetime, Mapping[str, str]], str]
+RecheckFn = Callable[[Any], float | None]  # a tool's `recheck`: seconds until its job should run again
 
 
 def _beside_tool(tool: str, tools_dir: Path, module: str) -> Any | None:
@@ -1007,12 +1008,16 @@ class Coalescer:
 
     def event(self, name: str) -> None:
         """Ask for a run of `name`, soon. A no-op while one is already scheduled and not yet started."""
+        self.later(name, self._settle)
+
+    def later(self, name: str, delay: float) -> None:
+        """Ask for a run of `name` in `delay` seconds, or once the gap allows; a no-op while one is scheduled."""
         with self._lock:
             if name in self._pending:
                 return
             now = self._clock()
             earliest = self._last_start.get(name, now - self._min_gap) + self._min_gap
-            delay = max(self._settle, earliest - now)
+            delay = max(delay, earliest - now)
             self._pending.add(name)
         self._schedule(delay, lambda: self._fire(name))
 
@@ -1060,6 +1065,7 @@ class UIServer(ThreadingHTTPServer):
         self.running: set[str] = set()
         self._views: dict[str, tuple[str, ViewFn] | None] = {}
         self._pages: dict[str, tuple[str, PageFn, SubmitFn] | None] = {}
+        self._rechecks: dict[str, RecheckFn | None] = {}
         self.page_notices: dict[str, tuple[str, bool]] = {}  # tool -> (text, is an error), shown once
         self._stop = threading.Event()
         self._scheduler: threading.Thread | None = None
@@ -1104,7 +1110,32 @@ class UIServer(ThreadingHTTPServer):
         with cron_lock(self.lock_file):
             records = run_due(self.jobs(), self.store, force=force, only=only, tools_dir=self.tools_dir)
         append_log(self.log_file, records)
+        self._ask_again(records)
         return records
+
+    def recheck_for(self, tool: str) -> RecheckFn | None:
+        """The tool's `recheck`, which reads a result and says how soon to run that job again; None without one."""
+        if tool not in self._rechecks:
+            try:
+                found = getattr(load_tool_module(tool, self.tools_dir), "recheck", None)
+            except UsageError:
+                found = None
+            self._rechecks[tool] = cast(RecheckFn, found) if callable(found) else None
+        return self._rechecks[tool]
+
+    def _ask_again(self, records: Sequence[RunRecord]) -> None:
+        """Schedule a follow-up run of each job whose tool's `recheck` asks for one after this result."""
+        for record in records:
+            if not record.ok:
+                continue
+            try:
+                check = self.recheck_for(record.tool)
+                delay = check(record.result) if check else None
+            except Exception as exc:  # isolation boundary: a faulty hook never stops the runs
+                print(f"recheck: {record.tool}: {exc}", file=sys.stderr)
+                continue
+            if delay:
+                self.events.later(record.job, delay)
 
     def run_async(self, name: str) -> None:
         """Run one job on a thread; the page the browser refreshes shows the result when it lands."""

@@ -14,6 +14,11 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
   with Homebrew. `--dry-run` changes nothing.
 - `shed update` ends by running every tool that sets `ON_UPDATE = True` (today `vault-setup`), with its dry run
   when the update is one. A tool that raises fails the update; a failed install inside it does not.
+- Dashboard: a tool can define `recheck(result)`; after each run of its job the dashboard asks it how many
+  seconds until the next run, and schedules that run through the event coalescing (still at least ten seconds
+  apart). `agent-watch` asks for 15 seconds while a session has waited on you for under ten minutes, so the
+  Agents page drops "needs-input" within about 20 seconds of your answer instead of at the next event or the
+  five-minute scan (up to ten minutes today). A longer wait is left to the scan.
 - `core/vault` (new group under core, so on every device; MCP server `tool-shed-vault`): the Obsidian vault's own
   tooling moved into the shed
   from the graphsidian repo, and the `ovault` command is retired. Nine new tools: `vault-projects` (where the
@@ -38,6 +43,10 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
   project, and from a folder that maps to no project it searches all of them instead of assuming the folder's
   name. It is served by `tool-shed-vault`, no longer by `tool-shed-agent`; rerun `shed update`.
 - `sn-investigate` opens a matched note with `shed vault-open`.
+- Agents page: sessions that need attention still come first; every other session now follows by most recent
+  activity instead of by state and name. A subagent or command leaves its session's block as soon as it is over:
+  done, failed, or a command whose process is gone. A gone command no longer flags its session; its session's
+  counts and Recent changes still include it.
 
 ## [0.11.1] - 2026-12-02
 

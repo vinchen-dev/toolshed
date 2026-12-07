@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from collections import Counter
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -53,6 +53,27 @@ EVENT_HOOKS = (
     "SubagentStart",
     "SubagentStop",
 )
+# No event fires when you answer a session, so while one waits on you the dashboard looks again this often.
+# A wait this old is left to the scheduled scan, so a long absence does not fill the kept runs.
+RECHECK_S = 15
+RECHECK_FOR_S = 600
+
+
+def recheck(result: Any) -> float | None:
+    """Seconds until the dashboard should take another snapshot after this stored result, or None."""
+    sessions = result.get("sessions") if isinstance(result, dict) else None
+    stack = list(sessions) if isinstance(sessions, list) else []
+    while stack:
+        session = stack.pop()
+        if not isinstance(session, dict):
+            continue
+        quiet = session.get("quiet_s")
+        if session.get("state") == "needs-input" and isinstance(quiet, int) and quiet < RECHECK_FOR_S:
+            return RECHECK_S
+        children = session.get("children")
+        if isinstance(children, list):
+            stack.extend(children)
+    return None
 
 
 class Input(BaseModel):

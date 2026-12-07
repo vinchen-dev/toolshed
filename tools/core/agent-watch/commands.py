@@ -15,7 +15,6 @@ from .probe import Proc
 
 CALL_START_S = 5
 _EPOCH = datetime.min.replace(tzinfo=UTC)
-_OVER = ("done", "failed", "gone")
 
 
 @dataclass(slots=True)
@@ -183,7 +182,7 @@ def session_shells(
     ]
     for command, proc in [*known, *stray]:
         item = _command_item(command, proc, scan)
-        over = item.state in _OVER
+        over = item.state in states.OVER
         out.finished += over
         out.running += not over
         ended = command.stopped or (command.notice.time if command.notice else None) or command.last_output

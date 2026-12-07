@@ -1,6 +1,7 @@
 """Dashboard page for jobs that run agent-watch: every active session and the idle ones used most recently,
-each as a block with what it started under it and the ones that need attention first, then the newest state
-changes and the sessions that ended. Built from stored runs only; it never scans."""
+each as a block with what it started and has not finished under it, the ones that need attention first and
+the rest by most recent activity, then the newest state changes and the sessions that ended. Built from
+stored runs only; it never scans."""
 
 from __future__ import annotations
 
@@ -23,7 +24,6 @@ from .models import (
     Report,
     SessionItem,
     SubagentItem,
-    by_state,
     folder,
     keep_states,
     subagent_counts,
@@ -43,8 +43,8 @@ COLUMNS = (
 )
 MAX_CHANGES = 10
 RECENT_IDLE = 5
-# A subagent in any of these states is listed under its session; one whose job is done is not.
-_UNFINISHED = frozenset(states.ORDER) - {"done"}
+# A subagent or command in any of these states is listed under its session; one that is over is not.
+_UNFINISHED = frozenset(states.ORDER) - states.OVER
 _PILL = {"stalled": "fail", "needs-input": "fail", "gone": "fail", "failed": "fail", "working": "running"}
 _PILL |= {"serving": "ok", "done": "ok", "idle": "off", "ended": "off"}
 
@@ -202,11 +202,17 @@ def _needs(session: SessionItem) -> bool:
     return any(row.item.state in states.ATTENTION for row in _rows(session))
 
 
-def _hide_done(session: SessionItem) -> None:
-    """Take subagents whose job is done out of the session's tree; one with work still under it stays."""
+def _hide_over(session: SessionItem) -> None:
+    """Drop subagents and commands that are over from the session's tree; one with work below it stays."""
     session.subagents = [agent for agent in session.subagents if keep_states(agent, _UNFINISHED)]
+    session.commands = [command for command in session.commands if command.state in _UNFINISHED]
     for child in session.children:
-        _hide_done(child)
+        _hide_over(child)
+
+
+def _recency(session: SessionItem) -> tuple[bool, int, str]:
+    """Most recent activity first; a session whose quiet time is unknown goes last."""
+    return session.quiet_s is None, session.quiet_s or 0, session.name
 
 
 def _recent(sessions: Sequence[SessionItem]) -> tuple[list[SessionItem], int]:
@@ -215,7 +221,7 @@ def _recent(sessions: Sequence[SessionItem]) -> tuple[list[SessionItem], int]:
     A session is active when it is not idle or something under it needs attention.
     """
     idle = [session for session in sessions if session.state == "idle" and not _needs(session)]
-    idle.sort(key=lambda session: (session.quiet_s is None, session.quiet_s or 0, session.name))
+    idle.sort(key=_recency)
     hidden = {session.id for session in idle[RECENT_IDLE:]}
     return [session for session in sessions if session.id not in hidden], len(idle)
 
@@ -368,14 +374,14 @@ def view(job: str, runs: Sequence[RunRecord], now: datetime, query: Mapping[str,
     history, labels = _history(runs)
     live = [session.model_copy(deep=True) for session in report.sessions if session.state != "ended"]
     for session in live:
-        _hide_done(session)
+        _hide_over(session)
     if project:
         live = [session for session in live if session.project.rstrip("/").rsplit("/", 1)[-1] == project]
     if show == "attention":
         live = [session for session in live if keep_states(session, states.ATTENTION)]
     elif show in ("working", "idle"):
         live = [session for session in live if session.state == show]
-    live.sort(key=lambda session: (not _needs(session), by_state(session)))  # trouble first, wherever it sits
+    live.sort(key=lambda session: (not _needs(session), *_recency(session)))  # trouble first, then newest
     flagged = sum(1 for session in live if _needs(session))
     first = "needs attention and comes first" if flagged == 1 else "need attention and come first"
     note = f"{flagged} {first}" if flagged else "nothing needs attention"

@@ -89,6 +89,10 @@ def subagent_item(agent_id: str, state: str, description: str, under: Sequence[A
     )
 
 
+def command_item(command_id: str, state: str, command: str) -> Any:
+    return models.CommandItem(id=command_id, command=command, state=state, reason="-")
+
+
 def report_of(sessions: Sequence[Any]) -> Any:
     return models.Report(
         taken="2026-11-23 17:00:00",
@@ -165,6 +169,26 @@ def test_a_session_with_trouble_under_it_comes_before_the_ones_without(home: Any
     assert "3 live, 1 needs attention and comes first" in part
 
 
+def test_sessions_come_newest_activity_first_after_the_ones_that_need_attention() -> None:
+    sessions = [
+        session_item(1, "idle", quiet_s=3600),
+        session_item(2, "working", quiet_s=200),
+        session_item(3, "idle", quiet_s=None),
+        session_item(4, "stalled", quiet_s=900),
+        session_item(5, "idle", quiet_s=60),
+        session_item(6, "working", quiet_s=5),
+    ]
+    part = sessions_part(page([record(report_of(sessions), NOW)]))
+    assert [index for _, index in sorted((part.index(named(i)), i) for i in range(1, 7))] == [
+        4,
+        6,
+        5,
+        2,
+        1,
+        3,
+    ]
+
+
 def test_how_long_an_item_has_been_in_its_state_spans_the_kept_runs(home: Any) -> None:
     home.session(pid=4412)
     home.transcript(reading(ago(seconds=30)))
@@ -228,7 +252,7 @@ def test_an_idle_session_with_trouble_under_it_counts_as_active() -> None:
     assert "Showing the 5 most recent of 6 idle sessions." in part
 
 
-def test_a_subagent_whose_job_is_done_is_not_listed_under_its_session() -> None:
+def test_a_subagent_that_is_over_is_not_listed_under_its_session() -> None:
     parent = subagent_item(
         "a2", "done", "plan the rollout", [subagent_item("a3", "working", "read the docs")]
     )
@@ -241,9 +265,27 @@ def test_a_subagent_whose_job_is_done_is_not_listed_under_its_session() -> None:
     part = sessions_part(html)
     assert "lint the change" not in part and "tidy up" not in part
     assert "plan the rollout" in part and "read the docs" in part, "one with work still under it stays"
-    assert "run it" in part, "a subagent that failed stays"
+    assert "run it" not in part, "a subagent that failed is over too"
     assert "subagents: 1 running, 3 finished" in part and "subagents: 0 running, 1 finished" in part
     assert f'id="s-{alone.id[:8]}"' not in part, "a session left with nothing under it has no fold"
+
+
+def test_a_command_that_is_over_is_not_listed_and_does_not_flag_its_session() -> None:
+    commands = [
+        command_item("c1", "done", "npm test"),
+        command_item("c2", "failed", "npm run lint"),
+        command_item("c3", "gone", "npm run build"),
+        command_item("c4", "working", "npm run watch"),
+        command_item("c5", "serving", "npm run dev"),
+    ]
+    owner = session_item(0, "working", commands=commands, commands_running=2, commands_finished=3)
+    gone = [command_item("c6", "gone", "pytest -x")]
+    quiet = session_item(1, "idle", quiet_s=60, commands=gone, commands_finished=1)
+    part = sessions_part(page([record(report_of([owner, quiet]), NOW)]))
+    assert not any(text in part for text in ("npm test", "npm run lint", "npm run build", "pytest -x"))
+    assert "npm run watch" in part and "npm run dev" in part
+    assert "nothing needs attention" in part and 'class="pill fail"' not in part
+    assert f'id="s-{quiet.id[:8]}"' not in part, "a session left with nothing under it has no fold"
 
 
 def test_the_state_and_project_filters_narrow_the_session_tree(home: Any) -> None:

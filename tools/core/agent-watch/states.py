@@ -14,6 +14,8 @@ from .probe import Proc
 
 State = Literal["working", "needs-input", "stalled", "idle", "serving", "done", "failed", "gone", "ended"]
 ATTENTION: frozenset[str] = frozenset({"stalled", "needs-input", "gone"})
+# A subagent or command in one of these states has stopped (a gone command lost its process); not sessions.
+OVER: frozenset[str] = frozenset({"done", "failed", "gone"})
 ORDER = ("stalled", "needs-input", "gone", "working", "serving", "done", "failed", "idle", "ended")
 SHELL_TOOLS: frozenset[str] = frozenset({"Bash"})
 QUESTION_TOOL = "AskUserQuestion"

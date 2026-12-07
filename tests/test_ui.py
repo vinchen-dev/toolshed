@@ -744,6 +744,75 @@ def test_each_job_is_coalesced_on_its_own() -> None:
     assert sorted(runs) == ["a", "b"]
 
 
+def test_a_later_request_waits_its_delay_keeps_the_gap_and_absorbs_events() -> None:
+    clock = FakeClock()
+    coal, runs, timers = coalescer(clock)
+    coal.later("a", 15.0)
+    coal.event("a")  # absorbed: a run is already scheduled
+    assert len(timers) == 1 and timers[0][0] == 15.0
+    fire(clock, timers)
+    coal.later("a", 3.0)  # sooner than the gap allows
+    assert len(timers) == 1 and timers[0][0] == 10.0
+    fire(clock, timers)
+    assert runs == ["a", "a"]
+
+
+def recheck_tools(tmp_path: Path, body: str) -> tuple[Path, Path]:
+    """A tools tree whose echo tool has a `recheck` with ``body``, and a cron file with two jobs on it."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    scaffold_tool("echo-x", tools_dir=tools)
+    with (tools / "echo-x" / "tool.py").open("a", encoding="utf-8") as file:
+        file.write(f"\n\ndef recheck(result):\n    {body}\n")
+    cron = tmp_path / "cron.toml"
+    cron.write_text(
+        '[jobs.again]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "again" }\n'
+        '[jobs.settled]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "settled" }\n'
+    )
+    return tools, cron
+
+
+def asked_again(tmp_path: Path, body: str) -> tuple[list[tuple[str, float]], list[RunRecord]]:
+    """Run every job once; the follow-up runs the tool's `recheck` asked for, and the records."""
+    tools, cron = recheck_tools(tmp_path, body)
+    srv = UIServer(("127.0.0.1", 0), cron_file=cron, state_dir=tmp_path / "state", tools_dir=tools)
+    try:
+        asked: list[tuple[str, float]] = []
+        srv.events.later = lambda name, delay: asked.append((name, delay))  # type: ignore[method-assign]
+        return asked, srv.run_jobs(force=True)
+    finally:
+        srv.server_close()
+
+
+def test_a_tool_can_ask_for_another_run_after_a_result(tmp_path: Path) -> None:
+    asked, records = asked_again(tmp_path, 'return 5.0 if result.get("result") == "again" else None')
+    assert asked == [("again", 5.0)], "the settled result asks for nothing"
+    assert all(record.ok for record in records)
+
+
+def test_a_recheck_that_raises_schedules_nothing_and_keeps_the_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked, records = asked_again(tmp_path, 'raise ValueError("broken")')
+    assert asked == [] and len(records) == 2 and all(record.ok for record in records)
+    assert "recheck: echo-x: broken" in capsys.readouterr().err
+
+
+def test_a_tool_without_a_recheck_is_never_run_again_on_its_own(tmp_path: Path) -> None:
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    scaffold_tool("echo-x", tools_dir=tools)
+    cron = tmp_path / "cron.toml"
+    cron.write_text('[jobs.echo]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "hi" }\n')
+    srv = UIServer(("127.0.0.1", 0), cron_file=cron, state_dir=tmp_path / "state", tools_dir=tools)
+    try:
+        asked: list[str] = []
+        srv.events.later = lambda name, delay: asked.append(name)  # type: ignore[method-assign]
+        assert len(srv.run_jobs(force=True)) == 1 and asked == []
+    finally:
+        srv.server_close()
+
+
 def events_cron(tmp_path: Path, tools: Path) -> Path:
     """A cron file with two enabled jobs on the echo tool and one disabled, for the routing test."""
     cron = tmp_path / "cron.toml"
