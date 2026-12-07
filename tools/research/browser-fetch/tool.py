@@ -50,7 +50,9 @@ class Input(BaseModel):
     forget: Site | None = Field(None, description="Delete this site's saved session")
     url: str | None = Field(None, description="Fetch this page (debugging): visible text, or run --js on it")
     site: Site | None = Field(
-        None, description="With --url: use this site's saved session instead of a throwaway browser"
+        None,
+        description="With --url: read the page as this site's: with its saved session when the site has a "
+        "login (see --login), else in a throwaway browser with the site's wall checks",
     )
     js: str | None = Field(
         None, description="With --url: a JavaScript function '() => ...' whose result is returned"
@@ -107,9 +109,8 @@ def run(params: Input, ctx: ToolContext) -> Output:
     assert params.url
     site = params.site or browser.site_for_url(params.url)
     js = params.js or PAGE_JS
-    raw = browser.extract(
-        site, params.url, js, profile=bool(params.site), headed=params.headed, scrolls=params.scrolls
-    )
+    profile = params.site in LOGIN_SITES  # a site with no login has no saved session to use
+    raw = browser.extract(site, params.url, js, profile=profile, headed=params.headed, scrolls=params.scrolls)
     if params.js:
         return Page(url=params.url, title="", fetched_at=datetime.now(), result=raw)
     if not isinstance(raw, dict):
@@ -162,4 +163,5 @@ TOOL = Tool(
         "shed browser-fetch --status",
         "shed browser-fetch --url https://www.lazada.com.ph/catalog/?q=earbuds --text",
     ),
+    version="0.1.0",
 )

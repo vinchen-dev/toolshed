@@ -102,10 +102,6 @@ def _client_module() -> Any:
     return importlib.import_module(f"{_search().__package__}.meegle_client")
 
 
-def make_client(plugin_id: str, plugin_secret: str, user_key: str, domain: str, token_type: str) -> Any:
-    return _search().make_client(plugin_id, plugin_secret, user_key, domain, token_type)
-
-
 def discover_type(mc: Any, client: Any, space: str, item_id: int) -> str:
     items, _ = mc.filter_page(client, space, {"work_item_ids": [item_id], "page_num": 1, "page_size": 1})
     for item in items:

@@ -12,7 +12,13 @@ from typing import Literal
 from shed.lib.errors import UsageError
 from shed.registry import SHED_ROOT
 
-SKILLS_DIR = Path(os.environ.get("SHED_SKILLS_DIR") or SHED_ROOT / "skills")
+
+def skills_dir() -> Path:
+    """The skills folder: $SHED_SKILLS_DIR, else the checkout's skills/; read when called."""
+    return Path(os.environ.get("SHED_SKILLS_DIR") or SHED_ROOT / "skills")
+
+
+SKILLS_DIR = skills_dir()
 CLAUDE_SKILLS_DIR = Path.home() / ".claude" / "skills"
 _DESCRIPTION = re.compile(r"^description:\s*(.+?)\s*$", re.MULTILINE)
 
@@ -63,6 +69,15 @@ def list_skills(skills_dir: Path = SKILLS_DIR, groups: Sequence[str] | None = No
         if group not in known:
             raise UsageError(f'Unknown skill group "{group}" (groups: {", ".join(known) or "none"})')
     return [s for s in skills if s.group in wanted]
+
+
+def link_state(source: Path, target: Path) -> Literal["linked", "missing", "conflict"]:
+    """linked: the shed's link is there. missing: nothing is. conflict: something else sits at that path."""
+    if target.is_symlink():
+        if not target.exists():
+            return "missing"  # a dangling link; `shed skills link` replaces it
+        return "linked" if target.resolve() == source.resolve() else "conflict"
+    return "conflict" if target.exists() else "missing"
 
 
 def link_skills(

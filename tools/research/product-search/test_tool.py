@@ -59,8 +59,9 @@ def test_lazada_listings_normalize_prices_counts_and_links_and_drop_duplicates(f
     ]  # duplicate link and priceless card dropped
     first = block.items[0]
     assert first.url == "https://www.lazada.com.ph/products/m10-tws-i123456.html"
-    assert (first.shop, first.rating, first.sold, first.location) == (None, 4.8, 1200, "Metro Manila")
+    assert (first.rating, first.sold, first.location) == (4.8, 1200, "Metro Manila")
     assert first.currency == "PHP" and first.image == "https://img.lazcdn.com/m10.jpg"
+    assert "shop" not in first.model_dump()  # the pages give no shop name, so the result does not promise one
     assert result.total == 2 and result.fetched_at == NOW
 
 

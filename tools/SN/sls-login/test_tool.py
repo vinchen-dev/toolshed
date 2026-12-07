@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from shed import ToolContext, ToolError
 from shed.registry import load_tool, load_tool_module
@@ -253,17 +254,25 @@ def test_a_role_named_exactly_wins_over_one_that_contains_the_name() -> None:
     assert module.choose_role([(ADMIN, PROVIDER), (longer, PROVIDER)], "admin") == (ADMIN, PROVIDER)
 
 
-def test_the_session_lasts_as_long_as_the_sign_in_allows(
+def test_the_session_lasts_as_long_as_the_sign_in_allows_up_to_the_roles_hour(
     monkeypatch: pytest.MonkeyPatch, sts: FakeSts
 ) -> None:
-    result, _ = sign_in(monkeypatch, saml(READER, duration=14_400), url=URL)
-    assert sts.calls[0]["duration"] == 14_400
-    assert result.minutes == 240
+    shorter, _ = sign_in(monkeypatch, saml(READER, duration=1_800), url=URL)
+    assert sts.calls[0]["duration"] == 1_800 and shorter.minutes == 30
+    longer, _ = sign_in(monkeypatch, saml(READER, duration=14_400), url=URL)
+    assert sts.calls[1]["duration"] == 3_600  # STS would refuse 14,400 for this role
+    assert longer.minutes == 60
 
 
 def test_minutes_overrides_the_allowed_length(monkeypatch: pytest.MonkeyPatch, sts: FakeSts) -> None:
     sign_in(monkeypatch, saml(READER, duration=14_400), url=URL, minutes=30)
     assert sts.calls[0]["duration"] == 1_800
+
+
+def test_minutes_past_the_roles_hour_are_refused_before_any_sign_in() -> None:
+    assert TOOL.input(minutes=60).minutes == 60
+    with pytest.raises(ValidationError, match="less than or equal to 60"):
+        TOOL.input(minutes=240)  # the old example: STS refuses more than the role's 3600 seconds
 
 
 def test_the_sign_in_page_comes_from_the_setting(monkeypatch: pytest.MonkeyPatch, sts: FakeSts) -> None:

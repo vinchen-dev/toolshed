@@ -253,11 +253,18 @@ def test_check_oversize_note(vault: Any) -> None:
     assert len(find(vault, "oversize")) == 1
 
 
+def test_an_index_note_has_no_word_limit_because_it_only_routes(vault: Any) -> None:
+    routes = "\n".join(f"- [[audit-{n:02d}-part]] — {' '.join(['word'] * 20)}" for n in range(1, 60))
+    vault.write_note("specs/audit-report/audit-00-index.md", vault.note("spec", "Audit index", routes))
+    assert [f.where for f in find(vault, "oversize")] == []
+
+
 def test_check_stray_entries_and_missing_folders(vault: Any) -> None:
     (vault.project / "notes.txt").write_text("x", encoding="utf-8")
     (vault.project / "specs" / "diagram.png").write_bytes(b"x")
     (vault.project / "specs" / ".DS_Store").write_bytes(b"x")
     (vault.project / "_Index_of_demo.md").write_text("x", encoding="utf-8")
+    (vault.project / "scan.md").write_text("x", encoding="utf-8")  # the scan document belongs there
     (vault.project / "reference").rmdir()
     assert sorted(f.where for f in find(vault, "stray-entry")) == ["notes.txt", "specs/diagram.png"]
     assert [f.where for f in find(vault, "missing-folder")] == ["reference/"]

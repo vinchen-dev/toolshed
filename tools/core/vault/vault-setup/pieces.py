@@ -71,7 +71,9 @@ def vault_folder(vault: ModuleType, root: Path, dry_run: bool) -> Piece:
     if vault.model.is_vault(root):
         return Piece("vault", "already", str(root))
     vault.project.create_vault(root, dry_run)
-    return Piece("vault", "would" if dry_run else "done", f"created {root} (Projects/, Home.md)")
+    if dry_run:
+        return Piece("vault", "would", f"would create {root} (Projects/, Home.md)")
+    return Piece("vault", "done", f"created {root} (Projects/, Home.md)")
 
 
 def graphify_path(home: Path) -> str | None:

@@ -16,7 +16,7 @@
     const rating = (text.match(/(\d\.\d)\s*(\(|\/|stars|$)/m) || [null, null])[1];
     const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
     const location = lines.find(l => /^(Metro Manila|Overseas|[A-Z][a-zA-Z ]+(City|Province)?)$/.test(l) && l.length < 30 && !/sold|₱/.test(l)) || null;
-    out.push({title, price, url: href, shop: null, rating, sold, location, image: img ? (img.getAttribute('src') || null) : null});
+    out.push({title, price, url: href, rating, sold, location, image: img ? (img.getAttribute('src') || null) : null});
   }
   return out;
 }

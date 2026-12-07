@@ -31,6 +31,10 @@ FORM = [
 class FakeClient:
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self.closes = 0
+
+    def close(self) -> None:
+        self.closes += 1
 
     def get_instance(self, instance_code: str) -> dict[str, Any]:
         if instance_code != "OK":
@@ -126,6 +130,16 @@ def test_env_file_flag_loads_credentials_from_another_project(
 def test_unknown_instance_is_a_tool_error(client: FakeClient, tmp_path: Path) -> None:
     with pytest.raises(ToolError, match="cannot read instance NOPE"):
         TOOL.run(TOOL.input(target="NOPE"), ctx(tmp_path))
+
+
+def test_the_client_is_closed_after_a_download_a_listing_or_an_error(
+    client: FakeClient, tmp_path: Path
+) -> None:
+    TOOL.run(TOOL.input(target="OK", out_dir="files"), ctx(tmp_path))
+    TOOL.run(TOOL.input(target="OK", list_only=True), ctx(tmp_path))
+    with pytest.raises(ToolError):
+        TOOL.run(TOOL.input(target="NOPE"), ctx(tmp_path))
+    assert client.closes == 3
 
 
 def test_per_file_failures_do_not_stop_the_rest(

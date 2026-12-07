@@ -79,8 +79,7 @@ def test_dashboard_run_now_and_api(server: UIServer) -> None:
         "version": shed_version(),
     }
 
-    status, body = get(f"{base}/jobs/echo/run", "POST")  # 303 to the job page
-    assert status == 200 and "echo" in body
+    assert post_form(f"{base}/jobs/echo/run") == (303, "/jobs/echo")
     wait_for(lambda: server.store.latest("echo") is not None)
 
     status, body = get(f"{base}/jobs/echo")
@@ -140,7 +139,7 @@ def test_tool_view_page(server: UIServer, tmp_path: Path) -> None:
         '    return f\'<h1>Echo view</h1><p>{job} {len(runs)} runs {query.get("hours", "-")}</p>\'\n'
     )
     server._views.clear()
-    get(f"{base}/jobs/echo/run", method="POST")
+    post_form(f"{base}/jobs/echo/run")
     wait_for(lambda: server.store.latest("echo") is not None and not server.running)
     status, body = get(f"{base}/view/echo?hours=3")
     assert status == 200 and "<p>echo 1 runs 3</p>" in body
@@ -289,9 +288,12 @@ class FakeTunnelProcess:
 
 
 def post_form(url: str, **fields: str) -> tuple[int, str]:
+    """A form POST the way the dashboard's own page sends it, with the dashboard's Origin."""
     data = urllib.parse.urlencode(fields).encode()
     req = urllib.request.Request(url, data=data, method="POST")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    parts = urllib.parse.urlsplit(url)
+    req.add_header("Origin", f"{parts.scheme}://{parts.netloc}")
     opener = urllib.request.build_opener(_NoRedirect())
     try:
         with opener.open(req, timeout=5) as resp:
@@ -594,6 +596,37 @@ def test_a_request_addressed_to_another_host_or_port_is_refused(
     assert ask(f"{base}/page/echo-x", Host=f"localhost:{port}")[0] == 200
 
 
+@pytest.mark.parametrize("origin", [None, "http://evil.example"])
+def test_run_now_from_another_site_or_with_no_origin_is_refused_and_runs_nothing(
+    server: UIServer, origin: str | None
+) -> None:
+    base, port = server.url(), server.server_address[1]
+    headers = {"Origin": origin} if origin else {}
+    status, body, _ = ask(f"{base}/jobs/echo/run", data={}, extra=headers)
+    assert status == 403
+    why = f"This form starts a job, so it only answers this machine. Open it at http://localhost:{port}/jobs/echo."
+    assert why in body
+    assert server.store.latest("echo") is None and not server.running  # refused before anything was started
+
+
+def test_tunnel_forms_through_a_tunnel_or_from_another_site_are_refused(server: UIServer) -> None:
+    base = server.url()
+    forged = {"target": "http://localhost:22", "start": "1"}
+    assert ask(f"{base}/tunnels", data=forged, Origin="http://evil.example")[0] == 403
+    assert ask(f"{base}/tunnels", data=forged, Origin=base, extra={"Cf-Ray": "8f00"})[0] == 403
+    assert ask(f"{base}/tunnels/install", data={}, extra={})[0] == 403
+    assert ask(f"{base}/tunnels/5a4f1bd6/start", data={}, Origin="http://evil.example")[0] == 403
+    assert server.tunnels.statuses() == []
+
+
+def test_pages_holding_run_now_or_tunnel_forms_cannot_be_framed(server: UIServer) -> None:
+    base = server.url()
+    for path in ("/", "/jobs/echo", "/tunnels"):
+        with urllib.request.urlopen(f"{base}{path}", timeout=5) as resp:
+            assert resp.headers["X-Frame-Options"] == "DENY", path
+            assert resp.headers["Content-Security-Policy"] == "frame-ancestors 'none'", path
+
+
 @pytest.mark.parametrize("header", FORWARDED)
 def test_a_request_that_came_through_a_proxy_or_tunnel_is_refused(
     paged: tuple[str, Path], header: str
@@ -850,6 +883,17 @@ def post(url: str, body: bytes = b"") -> int:
     req = urllib.request.Request(url, data=body, method="POST")
     with urllib.request.urlopen(req, timeout=5) as resp:
         return resp.status
+
+
+def test_an_agent_event_through_a_tunnel_or_from_another_site_is_refused(server: UIServer) -> None:
+    base, seen = server.url(), []
+    server.on_event = lambda tool: seen.append(tool)  # type: ignore[method-assign]
+    assert ask(f"{base}/events/echo-x", data={}, extra={"Cf-Ray": "8f00"})[0] == 403
+    assert ask(f"{base}/events/echo-x", data={}, Origin="http://evil.example")[0] == 403
+    assert seen == []
+    assert ask(f"{base}/events/echo-x", data={}, Origin=base)[0] == 204  # the dashboard's own page may post
+    assert post(f"{base}/events/echo-x") == 204  # an agent's hook: local, no Origin
+    assert seen == ["echo-x", "echo-x"]
 
 
 def test_an_agent_event_is_answered_at_once_and_triggers_a_snapshot(tmp_path: Path) -> None:

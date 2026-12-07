@@ -31,6 +31,8 @@ INVESTIGATION_BODY = (
 )
 STATES = {"plans": ("active", "done"), "investigations": ("open", "resolved")}
 _H1 = re.compile(r"^#\s+(.+?)\s*$")
+_HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$")
+EM_DASH = chr(0x2014)
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -142,6 +144,34 @@ def insert_index_entry(text: str, entry_line: str) -> str | None:
     return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
 
 
+def _heading_matches(heading: str, wanted: str) -> bool:
+    name = heading.strip().lower()
+    return wanted in (name, name.split(f" {EM_DASH} ")[0].strip())
+
+
+def insert_under_heading(text: str, entry_line: str, section: str) -> str:
+    """Add a part under the index heading named `section` (its full text, or the text before a dash)."""
+    lines = text.splitlines()
+    fm, _ = frontmatter.split_frontmatter(text)
+    start = len(fm) + 2 if fm is not None else 0
+    headings = [(i, found.group(1)) for i in range(start, len(lines)) if (found := _HEADING.match(lines[i]))]
+    wanted = one_line(section).lower()
+    at = next((i for i, name in headings if _heading_matches(name, wanted)), None)
+    if at is None:
+        names = ", ".join(repr(name) for _, name in headings) or "none"
+        raise VaultError(f"the index note has no heading {section!r} (its headings: {names})")
+    end = next((i for i, _ in headings if i > at), len(lines))
+    bullets = [i for i in range(at + 1, end) if ENTRY.match(lines[i].rstrip())]
+    if bullets:
+        lines.insert(bullets[-1] + 1, entry_line)
+    else:
+        last = end
+        while last > at + 1 and not lines[last - 1].strip():
+            last -= 1
+        lines.insert(last, entry_line)
+    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+
+
 def set_marker(line: str, marker: str | None) -> str:
     """Replace a hub entry's (open)/(done) marker, keeping the hook's closing full stop where it was."""
     bare = MARKER.sub(lambda found: found.group(2), line.rstrip())
@@ -189,6 +219,7 @@ def add_note(
     date: str | None = None,
     dry_run: bool = False,
     scope: str | None = None,
+    section: str | None = None,
 ) -> Added:
     if kind not in TYPES:
         raise VaultError(f"unknown note type {kind!r} (one of: {', '.join(TYPES)})")
@@ -248,6 +279,11 @@ def add_note(
     title = one_line(title or slug.replace("-", " ").capitalize())
 
     is_part = topic is not None and not slug.endswith(INDEX_SUFFIX)
+    if section is not None and not is_part:
+        raise VaultError(
+            "--section places a part under a heading of its topic's index note; "
+            "pass --topic, and leave it off the index note itself"
+        )
     folder = model.project_dir(root, project) / kind / (topic or "")
     path = folder / f"{slug}.md"
     see_also = [project]
@@ -265,11 +301,12 @@ def add_note(
     entry = f"- [[{slug}]] — {hook}{marker}"
 
     router = index_file or hub_file
-    new_router = (
-        insert_index_entry(model.read(router), entry)
-        if is_part
-        else insert_hub_entry(model.read(router), kind, entry)
-    )
+    if section is not None:
+        new_router: str | None = insert_under_heading(model.read(router), entry, section)
+    elif is_part:
+        new_router = insert_index_entry(model.read(router), entry)
+    else:
+        new_router = insert_hub_entry(model.read(router), kind, entry)
     if new_router is None:
         warnings.append(f"{router.name} routes its parts in a table; add the row for [[{slug}]] by hand")
     if not dry_run:

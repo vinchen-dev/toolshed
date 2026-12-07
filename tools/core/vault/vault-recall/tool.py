@@ -15,10 +15,24 @@ from pydantic import BaseModel, Field
 
 from shed import Tool, ToolContext
 
-from . import check, doctor, frontmatter, hook, kit, model, project, recall, write
+from . import check, doctor, frontmatter, hook, inventory, kit, model, project, recall, scan, scan_doc, write
 from .recall import Recall
 
-__all__ = ["TOOL", "check", "doctor", "frontmatter", "hook", "kit", "model", "project", "recall", "write"]
+__all__ = [
+    "TOOL",
+    "check",
+    "doctor",
+    "frontmatter",
+    "hook",
+    "inventory",
+    "kit",
+    "model",
+    "project",
+    "recall",
+    "scan",
+    "scan_doc",
+    "write",
+]
 
 NoteType = Literal["specs", "decisions", "knowledge", "reference", "plans", "investigations", "preferences"]
 DEFAULT_LIMIT = 8

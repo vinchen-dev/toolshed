@@ -7,7 +7,6 @@ With `schedule=True` it also runs the due jobs every minute, which is how the la
 from __future__ import annotations
 
 import html
-import importlib
 import ipaddress
 import os
 import re
@@ -25,6 +24,7 @@ from socketserver import TCPServer
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
+from shed import setup_button
 from shed.args import describe_flags
 from shed.cron import (
     AGENT_INTERVAL_S,
@@ -43,9 +43,20 @@ from shed.cron import (
     run_due,
     run_summary,
 )
+from shed.define import SetupSection
 from shed.lib.errors import ToolError, UsageError
 from shed.lib.output import to_json
-from shed.registry import TOOLS_DIR, list_groups, load_all_tools, load_tool_module, tool_dirs
+from shed.lib.setup_rows import counted
+from shed.registry import (
+    SHED_ROOT,
+    TOOLS_DIR,
+    group_order,
+    list_groups,
+    load_all_tools,
+    load_tool_module,
+    load_tool_part,
+    tool_dirs,
+)
 from shed.tunnels import TunnelManager
 from shed.version import current as shed_version
 
@@ -136,6 +147,7 @@ button.theme:hover { color: var(--text); }
 .strip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent); color: var(--muted); }
 .strip.ok .dot { background: var(--ok); color: var(--ok); } .strip.fail .dot { background: var(--fail); color: var(--fail); }
 .strip.running .dot { background: var(--warn); color: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+.strip.warn .dot { background: var(--warn); color: var(--warn); } .strip.warn b { color: var(--warn); }
 .strip.fail b { color: var(--fail); }
 @media (max-width: 640px) { main { padding: var(--s3) var(--s4) var(--s6); } nav, .strip { padding-left: var(--s4); padding-right: var(--s4); }
                             nav { min-height: 44px; } nav a { padding: 0 var(--s2); } nav .version { margin-right: var(--s1); }
@@ -159,6 +171,7 @@ main a:hover { text-decoration-color: currentColor; }
 .pill.running { color: var(--warn); background: var(--warn-bg); }
 .pill.running::before { animation: pulse 1.2s ease-in-out infinite; }
 .pill.never, .pill.off { color: var(--muted); background: var(--surface-2); }
+.pill.warn { color: var(--warn); background: var(--warn-bg); }
 @keyframes pulse { 50% { opacity: .25; } }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--s3); }
 .card { border: 1px solid var(--line); border-radius: 10px; padding: var(--s3) var(--s4); background: var(--surface); box-shadow: var(--shadow-1);
@@ -204,6 +217,8 @@ table.data { border-collapse: separate; border-spacing: 0; font-size: 13px; min-
 .data td.key { white-space: nowrap; font-weight: 500; }
 .data tr:hover td { background: var(--surface-2); }
 .data tr:has(.pill.off) td { color: var(--muted); }
+.data tr.attention td { background: color-mix(in srgb, var(--warn-bg) 45%, transparent); }
+.data tr.missing td { background: color-mix(in srgb, var(--fail-bg) 45%, transparent); }
 .block { margin: var(--s2) 0 var(--s4); }
 .item { margin: var(--s2) 0 var(--s4); padding-left: var(--s3); border-left: 1px solid var(--line-strong); }
 pre { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; box-shadow: var(--shadow-1);
@@ -557,7 +572,7 @@ def page(
         f'<nav><a class="brand" href="/">{FAVICON}tool-shed</a>'
         f'<span class="version" id="version" title="shed version">v{esc(shed_version())}</span>'
         '<a href="/">Jobs</a><a href="/tools">Tools</a>'
-        f'<a href="/tunnels">Tunnels</a>{links}'
+        f'<a href="/tunnels">Tunnels</a><a href="/setup">Setup</a>{links}'
         f'<span class="right">{sched}<span>refreshed {now:%H:%M:%S}, every {refresh_s} s</span>'
         f'<button class="theme" type="button" aria-label="Switch theme" title="Theme: system">{THEME_ICON}</button></span></nav>\n'
         f'{strip}<main id="main" data-stamp="{esc(stamp)}">\n{body}\n</main>\n'
@@ -716,13 +731,6 @@ def first_sentence(text: str) -> str:
     return re.split(r"(?<=[.!?])\s", text.strip(), maxsplit=1)[0]
 
 
-def group_order(folder: str) -> tuple[int, str]:
-    """core first (it is on every device), then the other groups alphabetically, top-level tools last."""
-    if folder == "core" or folder.startswith("core/"):
-        return (0, folder.lower())
-    return (1, folder.lower()) if folder else (2, "")
-
-
 def tools_page(tools_dir: Path) -> str:
     from shed.update import server_names  # local: update imports the job tools, which import this module
 
@@ -799,24 +807,9 @@ ViewFn = Callable[[str, Sequence[RunRecord], datetime, Mapping[str, str]], str]
 RecheckFn = Callable[[Any], float | None]  # a tool's `recheck`: seconds until its job should run again
 
 
-def _beside_tool(tool: str, tools_dir: Path, module: str) -> Any | None:
-    """The module tools/<tool>/<module>.py, or None when the tool or that file does not exist."""
-    try:
-        package = load_tool_module(tool, tools_dir).__package__
-    except UsageError:
-        return None
-    name = f"{package}.{module}"
-    try:
-        return importlib.import_module(name)
-    except ModuleNotFoundError as exc:
-        if exc.name == name:
-            return None
-        raise
-
-
 def tool_view(tool: str, tools_dir: Path) -> tuple[str, ViewFn] | None:
     """(title, view function) from tools/<tool>/view.py, which gives that tool's jobs their own page."""
-    found = _beside_tool(tool, tools_dir, "view")
+    found = load_tool_part(tool, "view", tools_dir)
     return None if found is None else (str(getattr(found, "TITLE", tool)), cast(ViewFn, found.view))
 
 
@@ -843,7 +836,7 @@ FORWARDED_HEADERS = (
 
 def tool_page(tool: str, tools_dir: Path) -> tuple[str, PageFn, SubmitFn] | None:
     """(title, page, submit) from tools/<tool>/page.py: a page of the tool's own that can save a setting."""
-    found = _beside_tool(tool, tools_dir, "page")
+    found = load_tool_part(tool, "page", tools_dir)
     if found is None:
         return None
     return str(getattr(found, "TITLE", tool)), cast(PageFn, found.page), cast(SubmitFn, found.submit)
@@ -971,6 +964,98 @@ def tunnels_page(
     return "\n".join(parts)
 
 
+# --- the Setup tab --------------------------------------------------------------------------------
+
+_SETUP_PILLS = {"ok": "ok", "attention": "warn", "missing": "fail", "absent": "off"}
+_SETUP_LEGEND = (
+    ("ok", "set up", "nothing to do"),
+    ("attention", "attention", "works now, will not last"),
+    ("missing", "missing", "run the fix"),
+    ("absent", "not here", "not used on this machine"),
+)
+_BACKTICKS = re.compile(r"`([^`]+)`")
+SETUP_BUTTON_NOTE = (
+    "opens Terminal and runs `uv run shed update`, the one sudo step if it is needed, then `shed start`"
+)
+
+
+def _setup_text(text: str) -> str:
+    """Escaped text in which words between backticks show as code."""
+    return _BACKTICKS.sub(r"<code>\1</code>", esc(text))
+
+
+def setup_strip(sections: Sequence[SetupSection], now: datetime) -> str:
+    """The line under the nav: what is missing or needs attention, then how many checks pass."""
+    rows = [r for s in sections for r in s.rows]
+    missing = sum(r.state == "missing" for r in rows)
+    attention = sum(r.state == "attention" for r in rows)
+    if missing:
+        state, headline = "fail", counted(missing, "thing is missing", "things are missing")
+    elif attention:
+        state, headline = "warn", counted(attention, "thing needs attention", "things need attention")
+    else:
+        state, headline = "ok", "Everything is set up"
+    stats = [counted(attention, "needs attention", "need attention")] if missing and attention else []
+    stats += [f"{len(rows) - missing - attention} of {len(rows)} checks pass", f"checked {now:%H:%M:%S}"]
+    return (
+        f'<div id="strip" class="strip {state}"><span class="dot"></span><b>{esc(headline)}</b>'
+        + "".join(f"<span>{esc(stat)}</span>" for stat in stats)
+        + "</div>\n"
+    )
+
+
+def _setup_fix(fix: str) -> str:
+    if not fix:
+        return '<span class="muted">-</span>'
+    copy = f'<button class="copy" type="button" data-copy="{esc(fix)}" onclick="copyText(this)">copy</button>'
+    return f"<code>{esc(fix)}</code>{copy}"
+
+
+def _setup_table(section: SetupSection) -> str:
+    if not section.rows:
+        return f'<div class="empty"><p>{_setup_text(section.empty)}</p></div>'
+    titles = (section.name_title, section.state_title, *section.columns, "fix")
+    rows = []
+    for r in section.rows:
+        mark = f' class="{r.state}"' if r.state in ("attention", "missing") else ""
+        cells = "".join(f"<td>{_setup_text(r.cells.get(column, ''))}</td>" for column in section.columns)
+        rows.append(
+            f'<tr{mark}><td class="key">{esc(r.name)}</td><td>{pill(_SETUP_PILLS[r.state], r.label)}</td>'
+            f"{cells}<td>{_setup_fix(r.fix)}</td></tr>"
+        )
+    head = "".join(f"<th>{esc(title)}</th>" for title in titles)
+    return f'<div class="scroll"><table class="data"><tr>{head}</tr>{"".join(rows)}</table></div>'
+
+
+def setup_page(
+    sections: Sequence[SetupSection], now: datetime, notice: tuple[str, bool] | None = None
+) -> tuple[str, str]:
+    """(body, strip) of the Setup tab: one table per section, each problem with the command that fixes it.
+
+    ``notice`` is the setup button's last answer and whether it was an error, shown once.
+    """
+    legend = "".join(
+        f"<span>{pill(_SETUP_PILLS[state], label)} {meaning}</span>"
+        for state, label, meaning in _SETUP_LEGEND
+    )
+    button = (
+        '<form method="post" action="/setup/run"><button class="primary" type="submit">Set up this machine'
+        f"</button></form><span>{_setup_text(SETUP_BUTTON_NOTE)}</span>"
+    )
+    parts = [
+        "<h1>Setup <small>what this machine has installed and wired; "
+        "each problem names the command that fixes it</small></h1>",
+        f'<div class="meta">{button}</div>',
+        f'<div class="meta">{legend}</div>',
+    ]
+    if notice:
+        parts.insert(1, f'<p class="{"error" if notice[1] else "summary"}">{esc(notice[0])}</p>')
+    for section in sections:
+        parts.append(f"<h2>{_setup_text(section.title)} <small>{_setup_text(section.note)}</small></h2>")
+        parts.append(_setup_table(section))
+    return "\n".join(parts), setup_strip(sections, now)
+
+
 # --- server ---------------------------------------------------------------------------------------
 
 
@@ -1050,14 +1135,18 @@ class UIServer(ThreadingHTTPServer):
         tunnels: TunnelManager | None = None,
         event_settle: float = EVENT_SETTLE_S,
         event_min_gap: float = EVENT_MIN_GAP_S,
+        home: Path | None = None,
     ) -> None:
         super().__init__(address, Handler)
         self.cron_file = cron_file
         self.tools_dir = tools_dir
+        self.state_dir = state_dir
+        self.home = home  # the Setup tab's home folder; None is the real one, read per request
         self.store = RunStore(state_dir / "runs")
         self.tunnels = tunnels or TunnelManager(state_dir / "tunnels.json")
         self.tunnels.resume()  # the tunnels that were on: still running, or started again after a reboot
         self.tunnel_notice: str | None = None
+        self.setup_notice: tuple[str, bool] | None = None  # the setup button's answer, shown once
         self.lock_file = state_dir / "cron.lock"
         self.log_file = state_dir / "cron.log"
         self.schedule = schedule
@@ -1239,8 +1328,19 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def _page(
-        self, title: str, body: str, status: int = 200, refresh_s: int = REFRESH_S, *, frame: bool = True
+        self,
+        title: str,
+        body: str,
+        status: int = 200,
+        refresh_s: int = REFRESH_S,
+        *,
+        frame: bool = True,
+        strip: str | None = None,
     ) -> None:
+        """One page; ``strip`` replaces the jobs' health strip under the nav."""
+        chrome = self._chrome(health=strip is None)
+        if strip is not None:
+            chrome["strip"] = strip
         self._send(
             page(
                 title,
@@ -1249,21 +1349,23 @@ class Handler(BaseHTTPRequestHandler):
                 scheduler=self.ui.schedule,
                 refresh_s=refresh_s,
                 stamp=self.ui.store.stamp(),
-                **self._chrome(),
+                **chrome,
             ),
             status=status,
             frame=frame,
         )
 
-    def _chrome(self) -> dict[str, Any]:
+    def _chrome(self, *, health: bool = True) -> dict[str, Any]:
         """Nav links and the health strip; an unreadable cron file leaves them empty rather than failing the page."""
         pages = self.ui.pages()
         try:
             jobs = self.ui.jobs()
         except ToolError:
             return {"pages": pages}
-        strip = health_strip(jobs, self.ui.store, self.ui.running, local_now())
-        return {"views": self.ui.views(jobs), "pages": pages, "strip": strip}
+        chrome: dict[str, Any] = {"views": self.ui.views(jobs), "pages": pages}
+        if health:  # a page with a strip of its own does not need the jobs' one built
+            chrome["strip"] = health_strip(jobs, self.ui.store, self.ui.running, local_now())
+        return chrome
 
     def _json(self, payload: object, status: int = 200) -> None:
         self._send(to_json(payload, compact=True), "application/json", status)
@@ -1282,9 +1384,22 @@ class Handler(BaseHTTPRequestHandler):
             if not chunk:
                 break
             remaining -= len(chunk)
+        if not self._event_is_local():
+            self.send_response(HTTPStatus.FORBIDDEN)
+            self.end_headers()
+            return
         self.send_response(HTTPStatus.NO_CONTENT)
         self.end_headers()
         self.ui.on_event(tool)
+
+    def _event_is_local(self) -> bool:
+        """An agent's hook posts from this machine with no Origin; a tunnel, a proxy or another site's form fails."""
+        headers, peer = dict(self.headers.items()), str(self.client_address[0])
+        port = self.ui.server_address[1]
+        if not local_request(headers, peer, port, post=False):
+            return False
+        has_origin = any(name.lower() == "origin" for name in headers)
+        return not has_origin or local_request(headers, peer, port, post=True)
 
     def do_GET(self) -> None:
         url = urlsplit(self.path)
@@ -1313,7 +1428,8 @@ class Handler(BaseHTTPRequestHandler):
                 busy = bool(ui.running)
                 jobs = ui.jobs()
                 body = dashboard(jobs, ui.store, ui.running, ui.cron_file, now, views=ui.views(jobs))
-                self._page("jobs", body, refresh_s=BUSY_REFRESH_S if busy else REFRESH_S)
+                # Pages holding run-now or tunnel forms refuse framing: a click through a frame carries our Origin.
+                self._page("jobs", body, refresh_s=BUSY_REFRESH_S if busy else REFRESH_S, frame=False)
             elif path == "/tools":
                 self._page("tools", tools_page(ui.tools_dir))
             elif path == "/tunnels":
@@ -1322,7 +1438,9 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 notice, ui.tunnel_notice = ui.tunnel_notice, None
                 body = tunnels_page(ui.tunnels, ui.server_address[1], now, notice)
-                self._page("tunnels", body, refresh_s=BUSY_REFRESH_S if busy else REFRESH_S)
+                self._page("tunnels", body, refresh_s=BUSY_REFRESH_S if busy else REFRESH_S, frame=False)
+            elif path == "/setup":
+                self._setup_page(now)
             elif path == "/api/stamp":
                 self._json({"stamp": ui.store.stamp()})
             elif path == "/api/tunnels":
@@ -1344,7 +1462,7 @@ class Handler(BaseHTTPRequestHandler):
                 running = job.name in ui.running
                 label = ui.views([job]).get(job.name)
                 body = job_page(job, ui.store, running, ui.notices.get(job.name), now, view_label=label)
-                self._page(job.name, body, refresh_s=BUSY_REFRESH_S if running else REFRESH_S)
+                self._page(job.name, body, refresh_s=BUSY_REFRESH_S if running else REFRESH_S, frame=False)
             elif m := _VIEW.match(path):
                 job = self._job(m.group(1))
                 if job is None:
@@ -1385,6 +1503,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _tunnel_action(self, path: str) -> bool:
         """Handle the Tunnels page's forms; every outcome lands back on /tunnels, errors as a notice."""
+        m = _TUNNEL_ACTION.match(path)
+        if m is None and path not in ("/tunnels", "/tunnels/install"):
+            return False
+        if not self._local_only("/tunnels", "This form controls tunnels", post=True):
+            return True
         ui = self.ui
         try:
             if path == "/tunnels":
@@ -1394,7 +1517,7 @@ class Handler(BaseHTTPRequestHandler):
                     ui.tunnels.start(row.id)
             elif path == "/tunnels/install":
                 ui.tunnels.install()
-            elif m := _TUNNEL_ACTION.match(path):
+            elif m is not None:
                 tunnel_id, action = m.group(1), m.group(2)
                 if action == "start":
                     ui.tunnels.start(tunnel_id)
@@ -1404,8 +1527,6 @@ class Handler(BaseHTTPRequestHandler):
                     ui.tunnels.restart(tunnel_id)
                 else:
                     ui.tunnels.remove(tunnel_id)
-            else:
-                return False
         except (ValueError, KeyError, RuntimeError) as exc:
             ui.tunnel_notice = str(exc) if not isinstance(exc, KeyError) else f"no tunnel {exc}"
         self.send_response(HTTPStatus.SEE_OTHER)
@@ -1413,20 +1534,47 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         return True
 
-    def _local_only(self, tool: str, *, post: bool) -> bool:
-        """True for a request from this machine; anything else is answered 403 and the tool is not called."""
+    def _local_only(self, back: str, what: str, *, post: bool) -> bool:
+        """True for a request from this machine; anything else is answered 403 and nothing is done.
+
+        ``back`` is the dashboard path to open locally instead, ``what`` names what was refused.
+        """
         port = self.ui.server_address[1]
         if local_request(dict(self.headers.items()), str(self.client_address[0]), port, post=post):
             return True
-        where = f"http://localhost:{port}/page/{tool}"
-        why = f"This page changes settings, so it only answers this machine. Open it at {where}."
+        why = f"{what}, so it only answers this machine. Open it at http://localhost:{port}{back}."
         forbidden = f"<h1>Forbidden</h1><p>{esc(why)}</p>"
         self._page("forbidden", forbidden, status=HTTPStatus.FORBIDDEN, frame=False)
         return False
 
+    def _setup_page(self, now: datetime) -> None:
+        """The Setup tab. It shows paths in the home folder and how the agents are set up, so local only."""
+        if not self._local_only("/setup", "This page shows how this machine is set up", post=False):
+            return
+        from shed import setup_report  # local: setup_report imports shed.update, which imports this module
+
+        ui = self.ui
+        machine = setup_report.Machine.here(ui.tools_dir, ui.state_dir, ui.cron_file, home=ui.home)
+        notice, ui.setup_notice = ui.setup_notice, None
+        body, strip = setup_page(setup_report.setup_sections(machine), now, notice)
+        self._page("setup", body, frame=False, strip=strip)
+
+    def _setup_run(self) -> None:
+        """The Setup tab's button: open Terminal on the setup script, then back to the tab with the answer."""
+        if not self._local_only("/setup", "This button sets up this machine", post=True):
+            return
+        self._form()  # drain the body; the button sends nothing the setup needs
+        try:
+            self.ui.setup_notice = (setup_button.run_setup(self.ui.state_dir, SHED_ROOT, sys.platform), False)
+        except ToolError as exc:
+            self.ui.setup_notice = (str(exc), True)
+        self.send_response(HTTPStatus.SEE_OTHER)
+        self.send_header("Location", "/setup")
+        self.end_headers()
+
     def _tool_page(self, tool: str, query: Mapping[str, str]) -> None:
         """A tool's own page, with the notice its last save left shown once above it."""
-        if not self._local_only(tool, post=False):
+        if not self._local_only(f"/page/{tool}", "This page changes settings", post=False):
             return
         found = self.ui.page_for(tool)
         if found is None:
@@ -1439,7 +1587,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _tool_page_save(self, tool: str) -> None:
         """Hand a form to the tool's submit(); its answer, or its ToolError, becomes the page's notice."""
-        if not self._local_only(tool, post=True):
+        if not self._local_only(f"/page/{tool}", "This page changes settings", post=True):
             return
         found = self.ui.page_for(tool)
         if found is None:
@@ -1463,9 +1611,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._agent_event(m.group(1))
         if m := _PAGE.match(path):
             return self._tool_page_save(m.group(1))
+        if path == "/setup/run":
+            return self._setup_run()
         if self._tunnel_action(path):
             return
         if m := _RUN_NOW.match(path):
+            if not self._local_only(f"/jobs/{m.group(1)}", "This form starts a job", post=True):
+                return
             if self._job(m.group(1)) is None:
                 return self._not_found(f"job {m.group(1)}")
             self.ui.run_async(m.group(1))

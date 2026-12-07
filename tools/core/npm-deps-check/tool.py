@@ -138,10 +138,10 @@ def _severity(value: Any) -> Severity:
     return text if text in SEVERITIES else "info"  # type: ignore[return-value]
 
 
-def parse_audit(manager: Manager, data: Any) -> tuple[list[Vulnerability], Counts, str | None]:
-    """(vulnerabilities, counts, error text) from npm 7+ or pnpm's npm-v6 style audit JSON."""
+def parse_audit(manager: Manager, data: Any) -> tuple[list[Vulnerability], Counts]:
+    """(vulnerabilities, counts) from npm 7+ or pnpm's npm-v6 style audit JSON; failures never reach here."""
     if not isinstance(data, dict):
-        return [], Counts(), None
+        return [], Counts()
     rows: list[Vulnerability] = []
     if isinstance(data.get("vulnerabilities"), dict):  # npm 7+
         for name, info in data["vulnerabilities"].items():
@@ -190,7 +190,7 @@ def parse_audit(manager: Manager, data: Any) -> tuple[list[Vulnerability], Count
         for row in rows:
             setattr(counts, row.severity, getattr(counts, row.severity) + 1)
     rows.sort(key=lambda r: (SEVERITIES.index(r.severity), r.name))
-    return rows, counts, None
+    return rows, counts
 
 
 def run(params: Input, ctx: ToolContext) -> DepsReport:
@@ -219,15 +219,12 @@ def run(params: Input, ctx: ToolContext) -> DepsReport:
         if params.production:
             args.append("--omit=dev" if manager == "npm" else "--prod")
         data, failure = _json_output(manager, args, root)
-        if failure:
+        if failure:  # npm's JSON {"error": ...} and non-JSON failures both land here (_json_output)
             notes.append(f"audit unavailable: {failure}")
         else:
-            vulnerabilities, counts, error = parse_audit(manager, data)
-            if error:
-                notes.append(f"audit unavailable: {error}")
-            else:
-                audit_available = True
-                ctx.log(f"# {len(vulnerabilities)} vulnerable packages")
+            vulnerabilities, counts = parse_audit(manager, data)
+            audit_available = True
+            ctx.log(f"# {len(vulnerabilities)} vulnerable packages")
 
     return DepsReport(
         repo=str(root),

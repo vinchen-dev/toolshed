@@ -170,12 +170,13 @@ def run(params: Input, ctx: ToolContext) -> SocialSearch:
         key = cursor_file.key(name, subject)
         if key in state:
             first_run = False
-            posts = cursor_file.unseen(state, key, posts)
+            fresh = cursor_file.unseen(state, key, posts)
         else:
-            posts = [p for p in posts if p.created_at is None or p.created_at >= since]
+            fresh = [p for p in posts if p.created_at is None or p.created_at >= since]
         if cursor_path:
+            # Everything fetched is recorded, so a post the first run hid as too old never comes back as new.
             cursor_file.remember(state, key, posts)
-        results.append(PlatformResult(platform=name, ok=True, posts=posts))
+        results.append(PlatformResult(platform=name, ok=True, posts=fresh))
     if cursor_path:
         cursor_file.save(cursor_path, state)
     return SocialSearch(
@@ -247,4 +248,5 @@ TOOL = Tool(
         "shed social-search --query gcash --cursor ~/.local/state/shed/gcash.cursor --json",
         "shed social-search --url https://www.facebook.com/ShopeePH --platform facebook",
     ),
+    version="0.1.0",
 )

@@ -3,8 +3,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel
+
+type SetupState = Literal["ok", "attention", "missing", "absent"]
+"""ok: set up. attention: works now but will not last, or does not match. missing. absent: not used here."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,3 +46,35 @@ class Tool[I: BaseModel, R]:
 
     version: str = "0.1.0"
     """The tool's own version. Bump it when the inputs or result shape change, and note it in CHANGELOG.md."""
+
+
+@dataclass(frozen=True, slots=True)
+class SetupRow:
+    """One piece of the machine's setup on the dashboard's Setup page."""
+
+    name: str
+    state: SetupState
+    label: str
+    """Short text on the state pill, such as "installed", "9 of 9" or "not permanent"."""
+
+    cells: dict[str, str]
+    """The section's other columns by title, as plain text; words in backticks show as code."""
+
+    fix: str = ""
+    """The command that fixes the piece, shown with a copy button; empty when there is none."""
+
+
+@dataclass(frozen=True, slots=True)
+class SetupSection:
+    """A table on the Setup page. A tool adds its own from ``sections()`` in a ``setup.py`` beside it."""
+
+    title: str
+    note: str
+    columns: tuple[str, ...]
+    """Titles of the cell columns, in order, after the name and state columns."""
+
+    rows: list[SetupRow]
+    name_title: str = "piece"
+    state_title: str = "state"
+    empty: str = ""
+    """Shown in place of the table when there are no rows."""

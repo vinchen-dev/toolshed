@@ -187,7 +187,10 @@ def test_a_dry_run_runs_nothing_and_writes_nothing(vault: Any, setup: Commands) 
     assert setup.calls == []  # not even a query
     assert not fresh.exists()
     assert vault.snapshot() == before
-    assert states(result)["vault"] == "would"
+    assert (states(result)["vault"], details(result)["vault"]) == (
+        "would",
+        f"would create {fresh} (Projects/, Home.md)",
+    )
     assert states(result)["graphify"] == "would"
     assert states(result)["graphify skill (claude)"] == "would"
 
@@ -276,7 +279,7 @@ def test_a_dry_run_says_what_it_would_change_and_leaves_the_file_alone(vault: An
     piece = "directives (claude)"
     assert (states(result)[piece], details(result)[piece]) == (
         "would",
-        "added Knowledge Graph and Vault Recall in ~/.claude/CLAUDE.md",
+        "would add Knowledge Graph and Vault Recall in ~/.claude/CLAUDE.md",
     )
 
 

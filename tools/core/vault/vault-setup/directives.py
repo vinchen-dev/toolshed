@@ -45,9 +45,10 @@ def merge(text: str, blocks: dict[str, str], doctor: ModuleType) -> tuple[str, l
     return text, added, replaced
 
 
-def _summary(added: list[str], replaced: list[str]) -> str:
-    parts = [f"added {' and '.join(added)}"] if added else []
-    parts += [f"replaced {' and '.join(replaced)}"] if replaced else []
+def _summary(added: list[str], replaced: list[str], dry_run: bool) -> str:
+    add, replace = ("would add", "would replace") if dry_run else ("added", "replaced")
+    parts = [f"{add} {' and '.join(added)}"] if added else []
+    parts += [f"{replace} {' and '.join(replaced)}"] if replaced else []
     return ", ".join(parts)
 
 
@@ -93,6 +94,8 @@ def directive_pieces(vault: ModuleType, agents: list[str], dry_run: bool) -> lis
             found.append(Piece(name, "failed", f"~/{relative}: {exc.strerror or exc}"))
             continue
         found.append(
-            Piece(name, "would" if dry_run else "done", f"{_summary(added, replaced)} in ~/{relative}")
+            Piece(
+                name, "would" if dry_run else "done", f"{_summary(added, replaced, dry_run)} in ~/{relative}"
+            )
         )
     return found

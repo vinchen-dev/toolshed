@@ -34,6 +34,11 @@ class Input(BaseModel):
         description="Topic folder inside specs, decisions or plans; the part is then routed from the topic's "
         "index note instead of the hub",
     )
+    section: str | None = Field(
+        None,
+        description="With --topic: the heading of the topic's index note to list the part under "
+        "(default: the index's first list)",
+    )
     scope: str | None = Field(None, description="preferences only: the repo path the rule governs")
     body: str | None = Field(None, description="The note body as text")
     body_file: str | None = Field(
@@ -75,6 +80,7 @@ def run(params: Input, ctx: ToolContext) -> Any:
         date=params.date,
         dry_run=params.dry_run,
         scope=params.scope,
+        section=params.section,
     )
 
 
@@ -103,6 +109,8 @@ TOOL = Tool(
         "--hook 'why PROD log pulls are refused at random' --body-file note.md",
         "shed vault-add --type decisions --slug tools-in-the-shed "
         "--hook 'why the vault tools live in the shed' --body 'The decision and its reasons.' --dry-run",
+        "shed vault-add --type specs --topic host --slug host-02-registry --section 'Running a tool' "
+        "--hook 'how tools are found and loaded' --body-file note.md",
     ),
-    version="0.1.0",
+    version="0.2.0",
 )

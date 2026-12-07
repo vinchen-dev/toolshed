@@ -12,3 +12,5 @@ dist/
 .playwright-mcp/
 .impeccable/review/
 .impeccable/mocks/
+
+graphify-out/

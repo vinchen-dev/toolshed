@@ -214,18 +214,14 @@ def skill_folders() -> dict[str, Path]:
     return {name: base / spec["skills"] for name, spec in AGENTS.items() if (base / spec["home"]).is_dir()}
 
 
-def link_state(source: Path, target: Path) -> str:
-    """linked: the shed's link is there. missing: nothing is. conflict: something else sits at that path."""
-    if target.is_symlink():
-        if not target.exists():
-            return "missing"  # a dangling link; `shed skills link` replaces it
-        return "linked" if target.resolve() == source.resolve() else "conflict"
-    return "conflict" if target.exists() else "missing"
-
-
 def skills_status() -> list[SkillState]:
     return [
-        SkillState(skill.name, agent, str(folder / skill.name), link_state(skill.path, folder / skill.name))
+        SkillState(
+            skill.name,
+            agent,
+            str(folder / skill.name),
+            shed_skills.link_state(skill.path, folder / skill.name),
+        )
         for agent, folder in skill_folders().items()
         for skill in vault_skills()
     ]

@@ -37,6 +37,7 @@ KEEP_WHEN_EMPTY = ("preferences",)  # hub subsections that stay, holding NONE_YE
 NONE_YET = "_None yet._"
 GENERATED = "graphify-auto"
 INDEX_SUFFIX = "-00-index"
+SCAN_FILE = "scan.md"  # the project's codebase-scan working document, beside the hub
 JUNK = (".DS_Store", "Thumbs.db")
 VAULT_ENV = Path.home() / ".config" / "shed" / "vault.env"  # may hold SHED_VAULT_DIR=<path>
 NO_VAULT = (

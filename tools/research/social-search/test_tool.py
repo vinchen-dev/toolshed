@@ -162,6 +162,18 @@ def test_cursor_seeds_on_the_first_run_and_reports_only_unseen_posts_after(
     assert len(json.loads(cursor.read_text())["news|shopee"]["seen"]) == 3
 
 
+def test_a_post_the_first_run_hid_as_too_old_is_not_reported_as_new_later(
+    tmp_path: Path, fake: FakeTransport
+) -> None:
+    cursor = tmp_path / "news.cursor"
+    narrow = TOOL.input(query="shopee", platform=["news"], since="2026-11-04 05:00", cursor=str(cursor))
+    first = TOOL.run(narrow, ctx(tmp_path))
+    assert [p.author for p in first.platforms[0].posts] == ["InsiderPH"]
+    assert len(json.loads(cursor.read_text())["news|shopee"]["seen"]) == 2  # what it saw, not what it showed
+    second = TOOL.run(TOOL.input(query="shopee", platform=["news"], cursor=str(cursor)), ctx(tmp_path))
+    assert second.total == 0
+
+
 def test_logged_in_platforms_are_skipped_with_a_note_unless_opted_in(tmp_path: Path) -> None:
     result = TOOL.run(TOOL.input(query="shopee", platform=["facebook", "bluesky"]), ctx(tmp_path))
     facebook, bluesky = result.platforms

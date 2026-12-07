@@ -1,0 +1,23 @@
+# graphify reads this file instead of .gitignore, so the .gitignore entries are repeated here.
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+.env
+.env.*
+.DS_Store
+*.log
+.playwright-mcp/
+.impeccable/
+.scratch/
+graphify-out/
+
+# Generated or binary files with no structure to graph.
+uv.lock
+src/shed/static/
+
+# Recorded test data (captured logs and API responses).
+fixtures/

@@ -35,9 +35,9 @@ def test_the_registry_fails_loudly_when_a_version_cannot_be_read(vault: Any) -> 
 # ---------------------------------------------------------------- the docs shipped in the shed
 
 
-def test_the_shipped_docs_register_format_2_9_1_and_setup_2_1_0() -> None:
+def test_the_shipped_docs_register_format_2_10_0_and_setup_2_2_0() -> None:
     assert kit.KIT_DIR == SHIPPED
-    assert kit.registry() == {"format": "2.9.1", "setup": "2.1.0"}
+    assert kit.registry() == {"format": "2.10.0", "setup": "2.2.0"}
 
 
 def test_the_shipped_docs_and_skills_agree_with_their_own_registry() -> None:

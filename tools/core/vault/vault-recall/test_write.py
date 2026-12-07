@@ -175,6 +175,48 @@ def test_add_topic_part_needs_an_index_and_a_nestable_type(vault: Any) -> None:
         add(vault, "knowledge", "nested", tags=["gotcha"], topic="group")
 
 
+HOST_INDEX = """The host: how a tool is found and run.
+
+## Running a tool — flags to result
+How a command line becomes a run.
+
+## Scheduling
+- [[host-03-cron]] — when jobs run
+
+## Dashboard
+"""
+
+
+def test_add_section_lists_the_part_under_that_heading_of_its_index(vault: Any) -> None:
+    add(vault, "specs", "host-00-index", hook="the shed host", topic="host", body=HOST_INDEX)
+    add(vault, "specs", "host-01-cli", hook="how flags become a run", topic="host", section="Running a tool")
+    add(vault, "specs", "host-04-jobs", hook="how a job records a run", topic="host", section="scheduling")
+    add(vault, "specs", "host-05-ui", hook="the dashboard pages", topic="host", section="Dashboard")
+    lines = (vault.project / "specs/host/host-00-index.md").read_text(encoding="utf-8").splitlines()
+    running = lines.index("## Running a tool — flags to result")
+    assert lines[running + 1 : running + 3] == [
+        "How a command line becomes a run.",
+        "- [[host-01-cli]] — how flags become a run",
+    ]
+    assert (
+        lines[lines.index("- [[host-03-cron]] — when jobs run") + 1]
+        == "- [[host-04-jobs]] — how a job records a run"
+    )
+    assert lines[lines.index("## Dashboard") + 1] == "- [[host-05-ui]] — the dashboard pages"
+
+
+def test_add_section_needs_a_part_and_a_heading_the_index_has(vault: Any) -> None:
+    add(vault, "specs", "host-00-index", hook="the shed host", topic="host", body=HOST_INDEX)
+    with pytest.raises(ToolError, match="no heading 'Tunnels'") as refused:
+        add(vault, "specs", "host-06-tunnels", topic="host", section="Tunnels")
+    assert "'Scheduling'" in str(refused.value)
+    assert not (vault.project / "specs/host/host-06-tunnels.md").exists()
+    with pytest.raises(ToolError, match="pass --topic"):
+        add(vault, "specs", "loose-note", section="Scheduling")
+    with pytest.raises(ToolError, match="pass --topic"):
+        add(vault, "specs", "other-00-index", topic="other", section="Scheduling")
+
+
 def test_add_first_preference_replaces_the_none_yet_line_and_carries_its_scope(vault: Any) -> None:
     body = "## Rule\nTests sit beside the source.\n\n## Exceptions\nNone.\n\n## Source\nVince, 2026-11-24."
     added = add(

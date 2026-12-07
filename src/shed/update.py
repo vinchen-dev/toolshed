@@ -79,20 +79,31 @@ class Registration:
     add: Step
 
 
+def server_line(group: str) -> tuple[str, ...]:
+    """The command a registered MCP server runs to serve one group's tools."""
+    return ("shed", "mcp", "--group", group)
+
+
+REMOVE_STEPS: dict[str, Callable[[str], Step]] = {
+    "claude": lambda name: Step(
+        f"unregister {name}", "claude", ("mcp", "remove", "--scope", "user", name), True
+    ),
+    "codex": lambda name: Step(f"unregister {name}", "codex", ("mcp", "remove", name), True),
+}
+"""How each agent CLI removes an MCP server registration."""
+
 AGENTS: dict[str, Callable[[str, str], tuple[Step, Step]]] = {
     "claude": lambda name, group: (
-        Step(f"unregister {name}", "claude", ("mcp", "remove", "--scope", "user", name), True),
+        REMOVE_STEPS["claude"](name),
         Step(
             f"register {name} ({group})",
             "claude",
-            ("mcp", "add", "--scope", "user", name, "--", "shed", "mcp", "--group", group),
+            ("mcp", "add", "--scope", "user", name, "--", *server_line(group)),
         ),
     ),
     "codex": lambda name, group: (
-        Step(f"unregister {name}", "codex", ("mcp", "remove", name), True),
-        Step(
-            f"register {name} ({group})", "codex", ("mcp", "add", name, "--", "shed", "mcp", "--group", group)
-        ),
+        REMOVE_STEPS["codex"](name),
+        Step(f"register {name} ({group})", "codex", ("mcp", "add", name, "--", *server_line(group))),
     ),
 }
 """Agent CLIs that can hold an MCP server registration, and how each adds and removes one."""
@@ -223,6 +234,33 @@ def _write_settings(path: Path, data: dict[str, Any], previous: str | None) -> N
     tmp.replace(path)
 
 
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """Claude Code's settings file as read."""
+
+    text: str | None
+    """The file's text, or None when it is absent or unreadable."""
+
+    data: dict[str, Any]
+    problem: str | None = None
+    """Why the settings cannot be used, or None."""
+
+
+def load_settings(path: Path) -> Settings:
+    if not path.is_file():
+        return Settings(None, {})
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text) if text.strip() else {}
+    except (OSError, ValueError) as exc:
+        return Settings(None, {}, f"it is not valid JSON ({exc})")
+    if not isinstance(data, dict):
+        return Settings(text, {}, "it is not a JSON object")
+    if "hooks" in data and not isinstance(data["hooks"], dict):
+        return Settings(text, {}, "its 'hooks' is not an object")
+    return Settings(text, data)
+
+
 def apply_event_hooks(
     cron_file: Path, tools_dir: Path, settings: Path, *, dry_run: bool, out: Callable[[str], None]
 ) -> None:
@@ -230,25 +268,16 @@ def apply_event_hooks(
 
     Idempotent: writes only when the merge changes the file, and never touches a file it cannot parse."""
     wanted = wanted_event_hooks(cron_file, tools_dir)
-    previous: str | None = None
-    current: dict[str, Any] = {}
-    if settings.is_file():
-        try:
-            previous = settings.read_text(encoding="utf-8")
-            current = json.loads(previous) if previous.strip() else {}
-        except (OSError, ValueError) as exc:
-            return out(f"event hooks: left {settings} unchanged, it is not valid JSON ({exc})")
-        if not isinstance(current, dict):
-            return out(f"event hooks: left {settings} unchanged, it is not a JSON object")
-        if "hooks" in current and not isinstance(current["hooks"], dict):
-            return out(f"event hooks: left {settings} unchanged, its 'hooks' is not an object")
-    merged = merge_event_hooks(current, wanted)
+    loaded = load_settings(settings)
+    if loaded.problem:
+        return out(f"event hooks: left {settings} unchanged, {loaded.problem}")
+    merged = merge_event_hooks(loaded.data, wanted)
     events = ", ".join(sorted(wanted)) or "none"
-    if merged == current:
+    if merged == loaded.data:
         return out(f"event hooks: already current in {settings} ({events})")
     if dry_run:
         return out(f"would set {len(wanted)} event hook(s) in {settings}: {events}")
-    _write_settings(settings, merged, previous)
+    _write_settings(settings, merged, loaded.text)
     out(f"event hooks: updated {settings} ({events})")
 
 

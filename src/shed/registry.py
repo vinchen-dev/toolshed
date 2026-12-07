@@ -76,6 +76,13 @@ def list_groups(tools_dir: Path = TOOLS_DIR) -> dict[str, list[str]]:
     return dict(sorted(groups.items()))
 
 
+def group_order(folder: str) -> tuple[int, str]:
+    """core first (it is on every device), then the other groups alphabetically, top-level tools last."""
+    if folder == "core" or folder.startswith("core/"):
+        return (0, folder.lower())
+    return (1, folder.lower()) if folder else (2, "")
+
+
 def tool_group(name: str, tools_dir: Path = TOOLS_DIR) -> str:
     """The folder a tool sits in, relative to tools/: "" at the top level, "SN/autorunner" when nested."""
     return _relative(_tool_dir(name, tools_dir).parent, tools_dir)
@@ -110,6 +117,24 @@ def load_tool_module(name: str, tools_dir: Path = TOOLS_DIR) -> ModuleType:
     package = f"{root}.{name.replace('-', '_')}"
     _ensure_package(package, [str(tool_dir)])
     return importlib.import_module(f"{package}.tool")
+
+
+def load_tool_part(name: str, part: str, tools_dir: Path = TOOLS_DIR) -> ModuleType | None:
+    """The module tools/<name>/<part>.py (a view, page or setup), or None when the tool or file is absent.
+
+    An import error raised inside that file is not swallowed: it means the file is broken, not missing.
+    """
+    try:
+        package = load_tool_module(name, tools_dir).__package__
+    except UsageError:
+        return None
+    module = f"{package}.{part}"
+    try:
+        return importlib.import_module(module)
+    except ModuleNotFoundError as exc:
+        if exc.name == module:
+            return None
+        raise
 
 
 def load_tool(name: str, tools_dir: Path = TOOLS_DIR) -> Tool[Any, Any]:

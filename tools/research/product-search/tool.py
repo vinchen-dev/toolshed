@@ -1,4 +1,4 @@
-"""Search Philippine marketplaces for a product and return comparable listings: title, price, shop, rating,
+"""Search Philippine marketplaces for a product and return comparable listings: title, price, rating,
 sold count and link. Lazada needs no account. Shopee needs a one-time `shed browser-fetch --login shopee`
 and --use-login on the run; keep it out of cron. Scheduled runs form a price history on the dashboard."""
 
@@ -71,7 +71,6 @@ class Listing(BaseModel):
     price: float
     currency: str = "PHP"
     url: str
-    shop: str | None = None
     rating: float | None = None
     sold: int | None = None
     location: str | None = None
@@ -151,7 +150,6 @@ def listings(source: str, records: list[dict[str, Any]], base: str) -> list[List
                 title=str(r.get("title") or "").strip(),
                 price=price,
                 url=url,
-                shop=r.get("shop") or None,
                 rating=parse_rating(r.get("rating")),
                 sold=parse_count(r.get("sold")),
                 location=r.get("location") or None,
@@ -277,7 +275,7 @@ TOOL = Tool(
     name="product-search",
     description=(
         "Search Lazada (and Shopee with a saved login) for a product and get comparable listings with price, "
-        "shop, rating, sold count and link. Use it to compare offers or, on a schedule, to watch prices."
+        "rating, sold count and link. Use it to compare offers or, on a schedule, to watch prices."
     ),
     input=Input,
     run=run,
@@ -287,4 +285,5 @@ TOOL = Tool(
         "shed product-search --query earbuds --max-price 500 --limit 10 --json",
         "shed product-search --query earbuds --use-login   # Shopee too (after browser-fetch --login shopee)",
     ),
+    version="0.2.0",
 )

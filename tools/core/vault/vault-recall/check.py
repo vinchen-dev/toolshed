@@ -99,13 +99,18 @@ class _Linter:
         if not self.base.is_dir():
             return
         for entry in sorted(self.base.iterdir()):
-            if model.is_junk(entry.name) or entry.name in (*TYPES, GENERATED, f"{self.project}.md"):
+            if model.is_junk(entry.name) or entry.name in (
+                *TYPES,
+                GENERATED,
+                f"{self.project}.md",
+                model.SCAN_FILE,
+            ):
                 continue
             self.add(
                 "warn",
                 "stray-entry",
                 entry.name,
-                "not part of the project layout (hub, six type folders, graphify-auto/)",
+                f"not part of the project layout (hub, {model.SCAN_FILE}, type folders, graphify-auto/)",
             )
         for kind in TYPES:
             folder = self.base / kind
@@ -339,7 +344,8 @@ class _Linter:
         self.stats.notes[note.type] = self.stats.notes.get(note.type, 0) + 1
         self.stats.words[note.type] = self.stats.words.get(note.type, 0) + count
         limit = NOTE_WORDS.get(note.type, NOTE_WORDS_DEFAULT)
-        if count > limit:
+        # An index note is a router like the hub: recall returns only its matching lines, so length is free.
+        if count > limit and not note.is_index:
             self.add(
                 "warn",
                 "oversize",

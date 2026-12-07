@@ -176,6 +176,17 @@ def test_fetching_a_url_returns_its_visible_text(fake: FakeDriver) -> None:
     )
 
 
+def test_site_on_a_site_without_a_login_uses_a_throwaway_browser(fake: FakeDriver) -> None:
+    result = TOOL.run(TOOL.input(url="https://www.lazada.com.ph/", site="lazada", text=True), CTX)
+    assert result.body == "visible text"
+    assert fake.visited == [("https://www.lazada.com.ph/", None, False)]
+
+
+def test_site_on_a_site_with_a_login_still_needs_its_saved_session() -> None:
+    with pytest.raises(ToolError, match=r"shopee: no saved session"):
+        TOOL.run(TOOL.input(url="https://shopee.ph/", site="shopee"), CTX)
+
+
 def test_site_for_url_maps_known_hosts_and_falls_back_to_a_plain_browser() -> None:
     assert browser.site_for_url("https://www.lazada.com.ph/catalog/?q=x") == "lazada"
     assert browser.site_for_url("https://shopee.ph/search?keyword=x") == "shopee"

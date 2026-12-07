@@ -9,7 +9,7 @@ import pytest
 
 from shed.lib.errors import UsageError
 from shed.registry import SHED_ROOT
-from shed.skills import link_skills, list_skills
+from shed.skills import link_skills, link_state, list_skills
 
 
 def make_skill(root: Path, name: str, description: str = "Use when testing.") -> Path:
@@ -17,6 +17,25 @@ def make_skill(root: Path, name: str, description: str = "Use when testing.") ->
     folder.mkdir(parents=True)
     (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n")
     return folder
+
+
+def test_link_state_tells_the_sheds_link_from_nothing_a_dangling_link_and_something_else(
+    tmp_path: Path,
+) -> None:
+    source, other, target = make_skill(tmp_path / "skills", "alpha"), tmp_path / "other", tmp_path / "linked"
+    other.mkdir()
+    assert link_state(source, target) == "missing"
+    target.symlink_to(source, target_is_directory=True)
+    assert link_state(source, target) == "linked"
+    target.unlink()
+    target.symlink_to(tmp_path / "gone", target_is_directory=True)
+    assert link_state(source, target) == "missing"
+    target.unlink()
+    target.symlink_to(other, target_is_directory=True)
+    assert link_state(source, target) == "conflict"
+    target.unlink()
+    target.mkdir()
+    assert link_state(source, target) == "conflict"
 
 
 def test_lists_skills_with_their_descriptions(tmp_path: Path) -> None:

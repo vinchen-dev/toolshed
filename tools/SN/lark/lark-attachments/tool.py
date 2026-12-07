@@ -118,6 +118,14 @@ def run(params: Input, ctx: ToolContext) -> Result:
     creds = require_env("LARK_APP_ID", "LARK_APP_SECRET", env_file=env_file)
     client = make_client(creds["LARK_APP_ID"], creds["LARK_APP_SECRET"])
     try:
+        return _collect(client, params, ctx)
+    finally:
+        client.close()
+
+
+def _collect(client: Any, params: Input, ctx: ToolContext) -> Result:
+    """List the instance's attachments, or download them into the output folder."""
+    try:
         instance = client.get_instance(params.target)
     except _lark_error() as exc:
         raise ToolError(f"cannot read instance {params.target}: {exc}") from exc

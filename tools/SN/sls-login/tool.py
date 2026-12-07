@@ -34,6 +34,7 @@ ROLE_ATTRIBUTE = "https://www.aliyun.com/SAML-Role/Attributes/Role"
 DURATION_ATTRIBUTE = "https://www.aliyun.com/SAML-Role/Attributes/SessionDuration"
 ASSERTION_NS = "{urn:oasis:names:tc:SAML:2.0:assertion}"
 RETRY = "run `shed sls-login` again"
+MAX_MINUTES = 60  # STS refused 12 hours: the role allows 3600 seconds (docs/DESIGN.md, section 16)
 STATE_FILE = "state.json"  # the browser's cookies, the single sign-on session among them
 RENEWAL_FILE = "renewal.json"  # where and as which role a renewal signs in, and when it may try again
 RENEW_TIMEOUT_S = 40
@@ -146,10 +147,10 @@ class Input(BaseModel):
     minutes: int | None = Field(
         None,
         ge=15,
-        le=720,
+        le=MAX_MINUTES,
         description=(
-            "How long the credentials should last (default: what the sign-in allows, else 60); "
-            "the role's own limit still applies"
+            f"How long the credentials should last, at most {MAX_MINUTES} (the role's own limit); "
+            "default: what the sign-in allows, else 60"
         ),
     )
     timeout: int = Field(
@@ -197,7 +198,8 @@ def _exchange(captured: Capture, role: str | None, minutes: int | None) -> tuple
     sls = load_tool_module("sls-logs")
     roles, allowed = read_assertion(captured.saml_response)
     role_arn, provider_arn = choose_role(roles, role)
-    duration = minutes * 60 if minutes else allowed
+    cap = MAX_MINUTES * 60  # STS refuses more than the role allows, even when the sign-in offers longer
+    duration = minutes * 60 if minutes else (min(allowed, cap) if allowed else None)
     granted = assume_role(role_arn, provider_arn, captured.saml_response, duration)
     try:
         creds = sls.Credentials(granted["AccessKeyId"], granted["AccessKeySecret"], granted["SecurityToken"])
@@ -333,8 +335,8 @@ TOOL = Tool(
     render=render,
     examples=(
         "shed sls-login",
-        "shed sls-login --url https://example.aliyunidaas.com/ --minutes 240",
+        "shed sls-login --url https://example.aliyunidaas.com/ --minutes 30",
         "shed sls-login --role readonly",
     ),
-    version="0.1.0",
+    version="0.2.0",
 )
