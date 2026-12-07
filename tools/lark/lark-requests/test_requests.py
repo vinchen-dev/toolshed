@@ -217,6 +217,43 @@ def test_a_mention_with_nothing_to_investigate_is_answered_once_and_starts_nothi
     assert world.bot.sent() == [NOTHING]
 
 
+LINK = "https://applink.larksuite.com/client/message/link/open?token=AbCdEf123%3D"
+
+
+def test_a_request_that_holds_a_message_link_and_nothing_forwarded_is_answered_at_once(world: Any) -> None:
+    begun(world)
+    world.lark.add(ask("om_ask", f"\n{LINK} investigate", at=world.now + 10))
+    result, text = world.work()
+    assert world.runner.started == []
+    assert world.bot.sent() == [
+        (
+            "oc_private",
+            "I cannot open a message link",
+            "Only the Lark app can open a message link, so there is nothing for me to read. "
+            "Forward the message to this chat instead, then mention me.",
+        )
+    ]
+    assert [(r.state, r.material) for r in result.requests] == [("link-only", 0)]
+    assert text.splitlines()[2] == "2025-12-06 13:47  link-only  0 messages of material"
+    world.work()
+    assert (world.runner.started, len(world.bot.posts)) == ([], 1)
+
+
+def test_a_message_link_beside_forwarded_material_neither_stops_the_request_nor_titles_its_findings(
+    world: Any,
+) -> None:
+    begun(world)
+    world.lark.add(
+        message("om_fwd", "the forwarded text", at=world.now + 5),
+        ask("om_ask", f"{LINK} investigate", at=world.now + 10),
+    )
+    world.work()
+    assert material(world) == ["the forwarded text"]
+    world.runner.finish("found it")
+    world.work()
+    assert world.bot.sent()[1][1] == "Findings: investigate"
+
+
 def test_the_personal_bot_is_asked_who_it_is_once_and_only_when_a_mention_needs_it(world: Any) -> None:
     begun(world)
     world.lark.add(message("om_note", "a note to myself", at=world.now + 5))

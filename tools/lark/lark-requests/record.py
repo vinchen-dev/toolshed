@@ -22,10 +22,19 @@ from .sessions import Home
 _PLAIN_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 State = Literal[
-    "before", "waiting", "investigating", "done", "failed", "stopped", "empty", "refused", "too-old"
+    "before",
+    "waiting",
+    "investigating",
+    "done",
+    "failed",
+    "stopped",
+    "empty",
+    "link-only",
+    "refused",
+    "too-old",
 ]
 """How far a request got: before, waiting and investigating come before its session ends, done, failed and
-stopped after it, and empty, refused and too-old never start one."""
+stopped after it, and empty, link-only, refused and too-old never start one."""
 
 OWED: dict[State, str] = {
     "waiting": "waiting",
@@ -34,6 +43,7 @@ OWED: dict[State, str] = {
     "failed": "failed",
     "stopped": "stopped",
     "empty": "empty",
+    "link-only": "link-only",
     "refused": "refused",
 }
 """The message the personal bot owes the owner for a request in each state."""

@@ -4,6 +4,7 @@ to or what the owner sent to the default chat just before it. Both end up in the
 from __future__ import annotations
 
 import importlib
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,6 +17,8 @@ MESSAGES_CAP = 20
 MESSAGE_CHARS = 4000
 TOTAL_CHARS = 20000
 MERGED = "merge_forward"
+LINK = re.compile(r"https?://\S+/client/message/link/open\S*")
+"""A link copied from a Lark message. Only the Lark app can open one, so a session gets nothing from it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +42,11 @@ def words(request: Any, bot_ids: frozenset[str]) -> str:
         if request.mentioned_as.get(key) in bot_ids:
             text = text.replace(f"@{name or 'someone'}", " ")
     return "\n".join(" ".join(line.split()) for line in text.splitlines()).strip()
+
+
+def unlinked(said: str) -> str:
+    """The owner's words without any message link in them."""
+    return "\n".join(" ".join(LINK.sub(" ", line).split()) for line in said.splitlines()).strip()
 
 
 def _piece(message: Any) -> Piece:

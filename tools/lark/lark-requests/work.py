@@ -191,12 +191,15 @@ class Work:
         if not said and not readable:
             entry.state = "empty"
             return entry
+        if not readable and material.LINK.search(said):
+            entry.state = "link-only"
+            return entry
         home = records.home(request.message_id)
         write = sign_in_module().write_owner_only
         try:
             records.fresh(home)
             write(home.request, material.request_file(said, kept, len(pieces) - len(kept)))
-            write(home.title, posts.findings_title(said))
+            write(home.title, posts.findings_title(material.unlinked(said)))
         except OSError as exc:
             why = exc.strerror or type(exc).__name__
             raise ToolError(f"Could not write the request's files in {home.path} ({why})") from exc

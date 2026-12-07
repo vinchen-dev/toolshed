@@ -12,6 +12,10 @@ from . import record as records
 
 CUT_ROOM = 80
 NOTHING = "Forward the message to this chat first, then mention me, with or without your own words."
+LINK_ONLY = (
+    "Only the Lark app can open a message link, so there is nothing for me to read. "
+    "Forward the message to this chat instead, then mention me."
+)
 AGAIN = "To try again, make the request again: forward the message here and mention me."
 
 
@@ -77,4 +81,6 @@ def about(
     if owed == "refused":
         text = f"{cap} investigations were started in the last 24 hours, which is the limit. "
         return f"Your {at} request was refused", text + "Make the request again later."
+    if owed == "link-only":
+        return "I cannot open a message link", LINK_ONLY
     return "Nothing to investigate", NOTHING
