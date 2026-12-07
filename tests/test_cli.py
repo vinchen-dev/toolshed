@@ -212,7 +212,7 @@ def test_features_lists_every_feature_with_its_state_and_says_when_the_starter_s
     ]
     assert rows["git"].split()[1:4] == ["on", "3", "tools"]
     assert rows["git"].endswith("History and branch diffs for the repo you are in, and version bumps")
-    assert rows["lark"].split()[1:4] == ["off", "9", "tools"]
+    assert rows["lark"].split()[1:4] == ["off", "10", "tools"]
 
 
 def test_features_on_and_off_change_this_machines_list_and_say_what_is_on(

@@ -37,6 +37,7 @@ LARK = [
     "files",
     "inbox",
     "login",
+    "requests",
     "send",
 ]
 LARK_TOOLS = [f"lark-{name}" for name in LARK]

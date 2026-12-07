@@ -199,6 +199,14 @@ def _renew(saved: Session, app_id: str, app_secret: str) -> Session:
     return renewed
 
 
+def signed_in() -> Session:
+    """The owner's sign-in while it can still read Lark; SignInNeeded when there is none or it has ended."""
+    owner = require()
+    if not access_live(owner) and not can_renew(owner):
+        raise SignInNeeded(ENDED)
+    return owner
+
+
 def require() -> Session:
     """The saved session, or the error that names the sign-in command."""
     saved = load()

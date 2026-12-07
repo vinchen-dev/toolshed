@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from shed.lib.errors import ToolError
-from shed.lib.shell import sh
+from shed.lib.shell import sh, spawn_detached
 
 STOP_WAIT_S = 5.0
 PS_TIMEOUT_S = 5.0
@@ -98,13 +98,8 @@ def ready_connections(port: int) -> int | None:
 
 
 def spawn_cloudflared(args: list[str], log: Path) -> Any:
-    """Start the tunnel in its own session, writing to ``log``. launchd ends a job's process group when
-    the dashboard stops; a process outside that group keeps running."""
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("w", encoding="utf-8") as out:
-        return subprocess.Popen(
-            args, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True
-        )
+    """Start the tunnel in its own session, writing to ``log``, so it outlives the dashboard."""
+    return spawn_detached(args, output=log)
 
 
 def command_line(pid: int) -> str | None:

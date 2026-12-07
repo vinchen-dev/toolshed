@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from shed import ShResult, tunnel_process
+from shed.lib import shell
 from shed.lib.errors import ToolError
 
 
@@ -61,6 +62,22 @@ def test_cloudflared_is_started_in_its_own_session_with_its_output_in_the_tunnel
     finally:
         process.kill()
         process.wait(timeout=5)
+
+
+def test_a_detached_command_runs_in_its_folder_with_its_environment_and_separate_errors(
+    tmp_path: Path,
+) -> None:
+    script = "import os, sys; print(os.getcwd(), os.environ['SHED_PROBE']); print('bad', file=sys.stderr)"
+    process = shell.spawn_detached(
+        [sys.executable, "-c", script],
+        output=tmp_path / "logs" / "out.txt",
+        errors=tmp_path / "logs" / "err.txt",
+        cwd=tmp_path,
+        env={**os.environ, "SHED_PROBE": "seen"},
+    )
+    assert process.wait(timeout=5) == 0
+    assert (tmp_path / "logs" / "out.txt").read_text() == f"{tmp_path.resolve()} seen\n"
+    assert (tmp_path / "logs" / "err.txt").read_text() == "bad\n"
 
 
 def test_an_adopted_process_is_reached_by_pid_only_while_it_still_runs_the_tunnel(tmp_path: Path) -> None:

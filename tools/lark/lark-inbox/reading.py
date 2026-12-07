@@ -3,11 +3,13 @@ the group and member names that describe it."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
 
+from shed import ToolError
 from shed.registry import load_tool_module
 
 PAGE_SIZE = 100
@@ -43,6 +45,20 @@ class Unreachable(Exception):
     """Lark could not be reached, or did not answer as Lark."""
 
 
+@contextmanager
+def reported(what: str, refused: str) -> Iterator[None]:
+    """Turn a failed read into what the owner is told: `what` was read, `refused` is what Lark denied."""
+    try:
+        yield
+    except Unreachable as exc:
+        raise ToolError(f"Cannot reach Lark to read {what} ({exc}); the next run tries again") from exc
+    except Refused as exc:
+        raise ToolError(
+            f"Lark refused {refused} ({exc.said}); "
+            "`shed lark-app-access --user` shows what the sign-in can read"
+        ) from exc
+
+
 @dataclass(frozen=True, slots=True)
 class Message:
     message_id: str
@@ -59,6 +75,10 @@ class Message:
     mentioned: dict[str, str]
     """Mention placeholder to the name it stands for."""
     mentioned_ids: frozenset[str]
+    mentioned_as: dict[str, str]
+    """Mention placeholder to the id it stands for."""
+    parent_id: str = ""
+    """The message this one replies to, when it is a reply."""
 
 
 def _table(value: Any) -> dict[str, Any]:
@@ -69,11 +89,12 @@ def _data(body: Any) -> dict[str, Any]:
     return _table(_table(body).get("data"))
 
 
-def _items(data: dict[str, Any]) -> list[dict[str, Any]]:
+def items(data: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in data.get("items") or [] if isinstance(item, dict)]
 
 
-def _message(item: dict[str, Any]) -> Message:
+def parse(item: dict[str, Any]) -> Message:
+    """One message as Lark returns it, in a list or by its id."""
     sender = _table(item.get("sender"))
     named = [m for m in item.get("mentions") or [] if isinstance(m, dict)]
     created = str(item.get("create_time") or "0")
@@ -89,6 +110,8 @@ def _message(item: dict[str, Any]) -> Message:
         content=str(_table(item.get("body")).get("content") or ""),
         mentioned={str(m.get("key") or ""): str(m.get("name") or "") for m in named},
         mentioned_ids=frozenset(str(m.get("id") or "") for m in named),
+        mentioned_as={str(m.get("key") or ""): str(m.get("id") or "") for m in named},
+        parent_id=str(item.get("parent_id") or ""),
     )
 
 
@@ -99,7 +122,8 @@ class Reader:
         self._client = client
         self._lark_error = lark_error
 
-    def _ask(self, call: Callable[[], Any]) -> dict[str, Any]:
+    def ask(self, call: Callable[[], Any]) -> dict[str, Any]:
+        """The data of one answer; a failure becomes Refused or Unreachable."""
         import httpx
 
         try:
@@ -128,7 +152,7 @@ class Reader:
         token = ""
         for _ in range(SEARCH_PAGES):
             path = f"{SEARCH}&page_token={quote(token, safe='')}" if token else SEARCH
-            data = self._ask(lambda path=path: self._client.post(path, body))
+            data = self.ask(lambda path=path: self._client.post(path, body))
             ids.update(dict.fromkeys(str(item) for item in data.get("items") or []))
             token = str(data.get("page_token") or "")
             if not data.get("has_more") or not token:
@@ -137,10 +161,10 @@ class Reader:
 
     def message(self, message_id: str) -> Message:
         path = f"{MESSAGES}/{quote(message_id, safe='')}"
-        items = _items(self._ask(lambda: self._client.get(path)))
-        if not items:
+        found = items(self.ask(lambda: self._client.get(path)))
+        if not found:
             raise Refused(0, f"GET {path} failed: code=0 msg={NO_MESSAGE}")
-        return _message(items[0])
+        return parse(found[0])
 
     def _names(self, path: str, params: dict[str, Any], key: str) -> dict[str, str]:
         """Id to name from a paged list, bounded so one huge group cannot hold a run."""
@@ -148,8 +172,8 @@ class Reader:
         token = ""
         for _ in range(NAME_PAGES):
             page = {**params, "page_size": PAGE_SIZE, **({"page_token": token} if token else {})}
-            data = self._ask(lambda page=page: self._client.get(path, page))
-            names.update({str(i[key]): str(i.get("name") or "") for i in _items(data) if i.get(key)})
+            data = self.ask(lambda page=page: self._client.get(path, page))
+            names.update({str(i[key]): str(i.get("name") or "") for i in items(data) if i.get(key)})
             token = str(data.get("page_token") or "")
             if not data.get("has_more") or not token:
                 break

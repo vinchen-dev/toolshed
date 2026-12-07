@@ -84,6 +84,11 @@ def destination(send: settings.SendList, to: str | None) -> settings.SendChat:
     return matches[0]
 
 
+def default_chat() -> settings.SendChat:
+    """The chat a message without a destination goes to, refused as a send would be when there is none."""
+    return destination(settings.send_list(settings.load()), None)
+
+
 def prepared(text: str) -> tuple[str, int, int]:
     """(text to send, characters kept, characters cut) once the text is trimmed and capped."""
     text = text.strip()

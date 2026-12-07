@@ -87,7 +87,7 @@ def default_chat() -> str | None:
     """The chat id mention alerts go to, by lark-send's own rule; None when it would refuse to send."""
     send = load_tool_module("lark-send")
     try:
-        return send.destination(send.settings.send_list(send.settings.load()), None).chat_id
+        return send.default_chat().chat_id
     except ToolError:
         return None
 
@@ -286,37 +286,24 @@ class _Check:
 
 def check(params: Input, ctx: ToolContext, creds: dict[str, str], record: records.Record) -> Inbox:
     session = session_module()
-    owner = session.require()
-    if not session.access_live(owner) and not session.can_renew(owner):
-        raise session.SignInNeeded(session.ENDED)
+    owner = session.signed_in()
     client = make_user_client(creds["LARK_APP_ID"], creds["LARK_APP_SECRET"])
     try:
         reader = reading.Reader(client, session.lark_client().LarkError)
-        return _Check(params, ctx, record, owner.open_id).run(reader)
-    except reading.Unreachable as exc:
-        raise ToolError(f"Cannot reach Lark to read mentions ({exc}); the next run tries again") from exc
-    except reading.Refused as exc:
-        raise ToolError(
-            f"Lark refused the mention search ({exc.said}); "
-            "`shed lark-app-access --user` shows what the sign-in can read"
-        ) from exc
+        with reading.reported("mentions", "the mention search"):
+            return _Check(params, ctx, record, owner.open_id).run(reader)
     finally:
         client.close()
 
 
 def _say_stopped(params: Input, ctx: ToolContext, why: str) -> None:
     """Tell the owner, once, that alerts stopped for want of a sign-in; a run that reads Lark resets it."""
-    record = records.load()
-    if record.stopped_said:
-        return
     send = load_tool("lark-send")
-    try:
+
+    def post() -> None:
         send.run(send.input(text=why, title=STOPPED, env_file=params.env_file), ctx)
-    except ToolError as exc:
-        ctx.log(f"# could not say that mention alerts have stopped: {exc}")
-        return
-    record.stopped_said = True
-    records.save(record)
+
+    records.say_stopped(records.load(), post, ctx.log, "mention alerts")
 
 
 def run(params: Input, ctx: ToolContext) -> Inbox:
