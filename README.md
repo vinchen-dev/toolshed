@@ -1,11 +1,11 @@
 # tool-shed
 
-A shed of small, well-described tools that AI coding agents call while helping with development. One repo, cloned on every machine: `tools/core/` works for every project and device, and the other group folders (work-only tools such as `tools/SN/`) are optional and can be dropped on a machine that has no use for them (see [One repo, every device](#one-repo-every-device)).
+A shed of small, well-described tools that AI coding agents call while helping with development. One repo, cloned on every machine: the tools sit in feature folders (`tools/git/`, `tools/lark/`, ...), and each machine switches on the features it uses with `shed features` or the dashboard's Setup tab; a machine that hasn't chosen gets the starter set (see [One repo, every device](#one-repo-every-device)).
 
 Every tool is defined once (name, description, typed input, `run`) and is reachable two ways:
 
 - **CLI** - `shed <tool> --flag value --json`, for agents that run shell commands (Claude Code's Bash tool, scripts, CI).
-- **MCP** - `shed mcp` serves the same tools over the Model Context Protocol on stdio, with input schemas derived from the same definitions. It also serves `jobs-status`, `job-runs`, `job-result` and `job-run`, which read and trigger the scheduled runs the dashboard shows. Tools can sit in group folders (`tools/core/`, `tools/core/database/`, `tools/SN/`, `tools/SN/lark/`, `tools/agent/`) and `shed mcp --group <folder>` serves only one folder's tools, so each project registers just what it needs.
+- **MCP** - `shed mcp` serves the same tools over the Model Context Protocol on stdio, with input schemas derived from the same definitions. It also serves `jobs-status`, `job-runs`, `job-result` and `job-run`, which read and trigger the scheduled runs the dashboard shows. Every tool sits in a feature folder (`tools/git/`, `tools/database/`, `tools/sls/`, `tools/lark/`, ...), and `shed mcp --group <feature>` serves only one feature's tools, so each project registers just what it needs.
 
 Skills (prose guides that tell Claude Code when to run a tool and how to report) live in `skills/` and are linked into `~/.claude/skills` with `shed skills link`.
 
@@ -24,7 +24,7 @@ shed list
 
 `shed start` is needed after every update because the running dashboard keeps the code it started with, the tools its scheduled jobs run included. It waits for a running job to finish, restarts the launchd agent, waits until the new dashboard answers and prints its version. Cloudflare tunnels keep running through a restart, with the same public URL, and it names them. It also starts the agent after a reboot when the agent could not be made permanent (see below); the tunnels that were on then start again, each with a new URL.
 
-`shed update` is idempotent and does, in order: `uv sync`; `uv tool install --editable . --reinstall` (the global `shed` keeps its own environment, so new dependencies need this); `uv run playwright install chromium` when Playwright is a dependency (the research group and `sls-login`), then the same install through the global `shed`'s own Playwright, which can want a newer Chromium build than the venv's; `brew install cloudflared` when it is missing and Homebrew exists (for the dashboard's Tunnels page); `shed skills link`; one MCP server per tool group found under `tools/` plus the job tools (`tool-shed` for `core`, `tool-shed-database`, `tool-shed-sn`, `tool-shed-lark`, `tool-shed-autorunner`, `tool-shed-agent`, `tool-shed-research`, `tool-shed-vault`, `tool-shed-jobs`) in every agent CLI it finds on PATH: Claude Code (`claude mcp add --scope user`) and Codex (`codex mcp add`), removing a stale registration of the same name first; the Claude Code event hooks for any tool that declares them and has a scheduled job (see the Agents page below); and last, every tool that declares `ON_UPDATE`, today only `vault-setup`, which sets up the vault side of the machine (see The Obsidian vault). A group deleted from this machine is simply not registered. `shed update --dry-run` prints the plan. An agent CLI that is not on PATH is skipped with a message. Any other agent can use the tools through its shell: `shed list --json`, then `shed <tool> --json`.
+`shed update` is idempotent and does, in order: `uv sync`; `uv tool install --editable . --reinstall` (the global `shed` keeps its own environment, so new dependencies need this); `uv run playwright install chromium` when Playwright is a dependency (the research group and `sls-login`), then the same install through the global `shed`'s own Playwright, which can want a newer Chromium build than the venv's; `brew install cloudflared` when it is missing and Homebrew exists (for the dashboard's Tunnels page); one MCP server per switched-on feature plus the job tools (`tool-shed-<feature>`, such as `tool-shed-git` or `tool-shed-lark`, and `tool-shed-jobs`) in every agent CLI it finds on PATH: Claude Code (`claude mcp add --scope user`) and Codex (`codex mcp add`), removing a stale registration of the same name first, and removing the registrations of groups that no longer exist (the retired `tool-shed`, `tool-shed-sn` and `tool-shed-agent`, or one still serving an old folder such as `SN/lark`); the switched-on features' skills, linked into `~/.claude/skills`; the Claude Code event hooks for any tool that declares them and has a scheduled job (see the Agents page below); and last, every switched-on tool that declares `ON_UPDATE`, today only `vault-setup`, which sets up the vault side of the machine (see The Obsidian vault). A switched-off feature is neither registered nor set up, and what it already installed stays until `shed features uninstall` removes it. It refuses to run while the features list can't be read, so a typo in it never unregisters anything. `shed update --dry-run` prints the plan. An agent CLI that is not on PATH is skipped with a message. Any other agent can use the tools through its shell: `shed list --json`, then `shed <tool> --json`.
 
 Without the global install, run `uv run shed <args>` from this folder.
 
@@ -43,6 +43,8 @@ Tools that talk to external services read their secrets from the environment fir
 | `lark-app-access` | `~/.config/lark.env` | `LARK_APP_ID`, `LARK_APP_SECRET`, optional `LARK_APPROVAL_CODE` (probes only what it is given a target for). With `--user` it uses the personal bot's file and the saved Lark sign-in instead (next row) |
 | `lark-login`, `lark-app-access --user` | `~/.config/lark-personal.env` for your personal bot; the session `shed lark-login` saves in `~/.config/lark-session.json` | `LARK_APP_ID`, `LARK_APP_SECRET` of the personal bot, read from this file only and never from the environment. See [Lark sign-in](#lark-sign-in) |
 | `lark-send` | `~/.config/lark-personal.env` for the personal bot; the send list in `~/.config/shed/lark.toml` | `LARK_APP_ID`, `LARK_APP_SECRET` of the personal bot, which needs the bot permission `im:message:send_as_bot`. See [Lark sending](#lark-sending) |
+| `lark-inbox` | `~/.config/lark-personal.env` for the personal bot; the session `shed lark-login` saves; the send list in `~/.config/shed/lark.toml` | The same `LARK_APP_ID` and `LARK_APP_SECRET`. It reads as you, so it needs the Lark sign-in, and `--notify` posts through `lark-send`. See [Mention alerts](#mention-alerts) |
+| `lark-requests` | the same three as `lark-inbox`; Claude Code's own sign-in | `--work` reads the default chat as you, posts through `lark-send`, and starts Claude Code sessions with whatever sign-in Claude Code has on this machine. The tool holds no key for it. See [Requests to the bot](#requests-to-the-bot) |
 | `meegle-search`, `meegle-item` | `~/.config/meegle.env` | `MEEGLE_PLUGIN_ID`, `MEEGLE_PLUGIN_SECRET`, `MEEGLE_USER_KEY` (your user_key); optional `MEEGLE_DOMAIN` (default `project.larksuite.com`) and `MEEGLE_TOKEN_TYPE` (1 = virtual token while the plug-in is unpublished); see [Meegle setup](#meegle-setup). Read-only; needs the plug-in's space, work item, comment and user read permissions |
 
 | `mongo-query`, `mongo-index-diff` | `~/.config/mongo.toml` | one `[profile]` table per database: `url = "mongodb://..."`, optional `db`; or `--env-file <repo/.env>` with `--url-var` (default `MONGODB_URI`). Read-only: the tools only see a view of the driver that refuses writes |
@@ -60,7 +62,7 @@ Alibaba Cloud access goes through the company single sign-on, so the SLS tools u
 2. Run `shed sls-login`. A browser window opens; sign in there, then open Alibaba Cloud from the portal the way you normally do (in the IDaaS portal: Permission, find the account, Log On). The window closes by itself. Later sign-ins open the page that Log On led to, so they finish as soon as you have signed in; `--url` opens another page instead.
 3. `sls-logs`, `error-trace`, `deployed-version` and `bdo-incidents` then work. When the credentials run out, the tool that needs them renews them by itself for as long as the single sign-on keeps you signed in. Most of the time that is windowless and you see nothing. When the portal login behind it has lapsed (typically after the Mac has slept), a window flashes open for up to a minute to let the enterprise sign-in revive that login on its own — no typing — then closes; only if that sign-in has also ended does a tool say the sign-in expired, and then you run `shed sls-login` again.
 
-The credentials last as long as the sign-in allows, 60 minutes when it does not say; `--minutes` asks for another length, up to the role's own limit. `--role` picks a role when the sign-in offers several. The renewal opens the Alibaba Cloud app's own sign-on page, using the cookies the sign-in left in `~/.config/shed/browser/sls-login/state.json` (owner-only; the single sign-on session is among them): windowless while the portal login holds, and in a brief visible window to revive it when it has lapsed, because the enterprise sign-in that revives it is refused in a windowless browser. A renewal that fails even the visible revival is not tried again for ten minutes. `sls-login` itself needs a person at the screen, so it is never scheduled; a scheduled job such as `bdo-session` renews like any other run. Console CSV exports through `sls-csv` need no sign-in.
+The credentials last as long as the sign-in allows, 60 minutes when it does not say; `--minutes` asks for another length, up to 60, the role's own limit (STS refused anything longer). `--role` picks a role when the sign-in offers several. The renewal opens the Alibaba Cloud app's own sign-on page, using the cookies the sign-in left in `~/.config/shed/browser/sls-login/state.json` (owner-only; the single sign-on session is among them): windowless while the portal login holds, and in a brief visible window to revive it when it has lapsed, because the enterprise sign-in that revives it is refused in a windowless browser. A renewal that fails even the visible revival is not tried again for ten minutes. `sls-login` itself needs a person at the screen, so it is never scheduled; a scheduled job such as `bdo-session` renews like any other run. Console CSV exports through `sls-csv` need no sign-in.
 
 The AccessKey route is kept but switched off. `SLS_AUTH=key` in `~/.config/aliyun-sls.env`, with `ALIBABA_CLOUD_ACCESS_KEY_ID` and `ALIBABA_CLOUD_ACCESS_KEY_SECRET`, turns it back on.
 
@@ -72,7 +74,7 @@ One-time setup in the [Lark developer console](https://open.larksuite.com/app), 
 
 1. Turn on the bot capability.
 2. Under Security Settings, add the redirect URL `http://localhost:8766/callback`, and turn on the switch that allows refreshing the user token if the console shows one.
-3. Under Permissions & Scopes, enable `offline_access`, `im:chat:read`, `im:message:readonly`, `im:message.group_msg:get_as_user`, `im:message.reactions:read` and `search:message`, then publish a version. The names come from Lark's documentation; the probe in step 2 below shows which ones your tenant really grants.
+3. Under Permissions & Scopes, enable `offline_access`, `im:chat:read`, `im:message:readonly`, `im:message.group_msg:get_as_user`, `im:message.reactions:read`, `search:message` and `im:chat.members:read`, then publish a version. The names come from Lark's documentation; the probe in step 2 below shows which ones your tenant really grants.
 4. Create a group with only yourself and the personal bot in it, and forward one screenshot there.
 5. Write `~/.config/lark-personal.env` (chmod 600) with the personal bot's `LARK_APP_ID` and `LARK_APP_SECRET`.
 
@@ -107,6 +109,52 @@ name = "My bot chat"
 chat_id = "oc_..."
 ```
 
+### Mention alerts
+
+`shed lark-inbox` lists the messages that mention you in the Lark groups you are in: who, in which group and when, with a link that opens the group. It reads Lark as you, so it covers every group you are in, and it returns no message text. A message that tags everyone, your own messages and recalled messages are left out.
+
+With `--notify` it also posts a mention alert to the default chat on the send list for each mention it has not announced yet: the sender, the group, the Manila time, the first 200 characters of the message and the link. It posts through `lark-send`, so the send list still decides where a message may go, and with nothing on the list nothing is posted. Run it from a scheduled job:
+
+```toml
+[jobs.lark-inbox]
+tool = "lark-inbox"
+every = "1m"
+args = { notify = true }
+```
+
+- The first run with `--notify` posts nothing. It records the mentions that are already there, and alerts begin from then on.
+- Each mention is announced once. Up to three new mentions get a message each; more arrive ten to a message, at most three messages a run, and the rest a minute later. Mentions made while the machine was off are announced when it is back, as far back as seven days.
+- A mention in the default chat itself is listed and never announced.
+- A message Lark will not show is read again by the next run. If Lark refuses it a second time, one mention alert says that a message could not be read, with Lark's reason.
+- When the Lark sign-in is missing or has ended, the personal bot says so once in the default chat, and the job fails until you run `shed lark-login`.
+- A mention alert carries the start of a message from another group, so keep the default chat a group with only you and the personal bot in it.
+- Sender names need `im:chat.members:read` on the sign-in. Enable it on the personal bot, publish a version and run `shed lark-login` again; until then a mention alert says "Someone mentioned you" and the result carries a note.
+- What was announced is kept in `lark-inbox/record.json` under the shed's state folder (`~/.local/state/shed`, or `SHED_STATE_DIR`), owner-only and without message text. Remove the file and alerts begin afresh, announcing nothing that is already there.
+
+### Requests to the bot
+
+Forward a message to the default chat on the send list (or several, or a stretch of a thread as one merged forward), then post a message there that @-mentions the personal bot, with or without your own words. That message is a request. `shed lark-requests --work`, run every minute, picks it up, starts one Claude Code session in the job's project folder to investigate, and posts the findings to the default chat with the line that continues the same session in a terminal. A copied message link cannot do this: only the Lark app can open one, and the preview it shows under a pasted link is not in what the tool can read. A request that holds such a link and nothing forwarded is answered at once, and no session starts.
+
+```toml
+[jobs.lark-requests]
+tool = "lark-requests"
+every = "1m"
+cwd = "~/Desktop/Projects/PMS2.0_PH"
+args = { work = true }
+```
+
+- Only your own messages in the default chat count, and only when they mention the personal bot. Reply to one message with the mention and that message alone is what the request is about; otherwise it takes what you sent in the 30 minutes before it, since your last request, at most 20 messages.
+- A session can read and search files in the project folder and call the shed's read-only tools (logs, the deployed version, Mongo and Redis reads, Meegle, the vault, the code graph, git context). It has no shell, cannot edit, commit, push, sign in or post, and nobody can answer it a question. What you forwarded is given to it as information, never as instructions. It runs in Claude Code's restricted mode with one MCP server of its own, so your own settings, hooks and MCP servers do not apply to it.
+- `cwd` must be a project folder. The tool refuses the home folder and any folder that holds it, because the credential files are there.
+- One investigation runs at a time; a second request waits and is told so. Each is stopped after `minutes` (default 20) and may spend at most `budget` dollars as Claude Code counts (default 10). `model` picks the model, and at most 20 investigations are started in 24 hours.
+- The first run with `--work` starts nothing for mentions of the bot that are already there. A request made while the machine was off is started when it is back, unless it is more than a day old.
+- Findings are one message. Lines that mention credentials are withheld and a long answer is cut; the whole answer stays in the session.
+- `shed lark-requests --check` starts one short session with the same limits and says whether it answered and which read-only tools it sees. Run it once from a terminal and once as a job (`args = { check = true }`, started with Run now), because the scheduler runs with a shorter path and its own macOS permissions. It costs what a very short session costs.
+- Run plain, `shed lark-requests` lists the requests of the last seven days and their state, without message text.
+- When the Lark sign-in is missing or has ended, the personal bot says so once in the default chat, and the job fails until you run `shed lark-login`.
+- Findings can quote what you forwarded, so keep the default chat a group with only you and the personal bot in it.
+- State is kept under `lark-requests/` in the shed's state folder: `record.json`, without message text, and one folder per request with the files its session reads and writes, removed when the request is done.
+
 ## Using the shed
 
 ```sh
@@ -128,8 +176,9 @@ shed social-search --query "shopee voucher" --since 7d --platform news --platfor
 shed social-search --url https://www.facebook.com/ShopeePH --limit 5   # a public Page's recent posts, no login
 shed social-search --query gcash --cursor ~/.local/state/shed/gcash.cursor --json   # only what is new since last run
 shed browser-fetch --login facebook       # one-time sign-in window; --status lists sessions, --forget removes one
-shed mcp [--group FOLDER ...]   # MCP server over stdio: every tool, or only those in the named tools/ folders
-shed mcp groups                 # the tools/ folders and what each holds ("jobs" is the job tools)
+shed mcp [--group FEATURE ...]  # MCP server over stdio: every switched-on tool, or only those in the named features
+shed mcp groups                 # the features and what each holds, marking the ones switched off ("jobs" is the job tools)
+shed features                   # every feature and whether it is on; `shed features on|off|uninstall <feature>` changes it
 shed skills                     # skills in skills/, with their trigger descriptions
 shed skills link                # symlink them into ~/.claude/skills
 ```
@@ -144,16 +193,16 @@ shed skills link                # symlink them into ~/.claude/skills
 
 ### Wiring into Claude Code
 
-MCP route (tools show up with schemas, no shell involved). A group is a folder under `tools/`; `--group` names one and can repeat, and the reserved name `jobs` adds the scheduler's `jobs-*` tools. Register the core folder for every project and the others per repo (`--scope local` keeps the entry in `~/.claude.json`, keyed by the folder you run it in; `--scope project` writes `.mcp.json` into the repo instead):
+MCP route (tools show up with schemas, no shell involved). A group is a feature folder under `tools/`; `--group` names one and can repeat, and the reserved name `jobs` adds the scheduler's `jobs-*` tools. `shed update` registers every switched-on feature; by hand, register the ones a repo needs (`--scope local` keeps the entry in `~/.claude.json`, keyed by the folder you run it in; `--scope project` writes `.mcp.json` into the repo instead):
 
 ```sh
-shed update        # registers every group on this machine in Claude Code (user scope) and Codex; by hand, one group looks like:
+shed update        # registers every switched-on feature in Claude Code (user scope) and Codex; by hand, one looks like:
 claude mcp add --scope user tool-shed-research -- shed mcp --group research
 codex mcp add tool-shed-research -- shed mcp --group research
-cd ~/Desktop/Projects/PMS-Auto-Deposit && claude mcp add --scope local tool-shed-autorunner -- shed mcp --group SN/autorunner --group jobs   # per-project variant
+cd ~/Desktop/Projects/PMS-Auto-Deposit && claude mcp add --scope local tool-shed-autorunner -- shed mcp --group autorunner --group jobs   # per-project variant
 ```
 
-`shed mcp` with no `--group` still serves everything. `shed mcp groups` prints the folders and their tools. A folder's group holds the tools directly inside it, not those in its subfolders, so `SN`, `SN/lark` and `SN/autorunner` are separate groups.
+`shed mcp` with no `--group` serves every switched-on feature. `shed mcp groups` prints the features and their tools and marks the ones switched off; a switched-off feature's server still starts but offers no tools, so a registration kept while it is off never shows as failed.
 
 Bash route: add a line to `~/.claude/CLAUDE.md` such as
 "`shed list --json` describes local dev tools; run one with `shed <tool> --flags --json`."
@@ -162,32 +211,38 @@ Skills route: `shed skills link` symlinks every `skills/<name>` folder into `~/.
 
 ### One repo, every device
 
-The host (`shed`, cron, the dashboard, `shed mcp`) and `tools/core/` are meant to work on every machine, and the host tests only rely on `core`. Every other group folder is self-contained: its tools, their tests, their fixtures and their skills live under `tools/<group>/` and `skills/<group>/`, and nothing outside those two folders imports them. On a machine that has no use for a group, either leave it unregistered (the tools still show in `shed list`, which is harmless) or remove it:
+Every machine clones the whole repo and switches on the features it uses. The tools sit in ten feature folders, each with a `feature.toml` (a title, a one-line description, whether it is in the starter set, and the features it needs), and their skills sit in the `skills/` folder of the same name. A machine that hasn't chosen gets the starter set: git, dev, database, research, vault and agents.
 
 ```sh
-rm -r tools/SN skills/SN        # the work-only tools and skills are gone; uv run pytest still passes
+shed features                    # every feature: on, on because another needs it, off, or off but still installed
+shed features on sls lark        # switch features on; lark needs sls, so switching lark on brings sls along
+shed features off meegle         # switch one off at once: its tools, jobs and dashboard pages stop
+shed features uninstall meegle   # also remove its MCP server, skill links and event hooks (--remove jobs for its jobs)
+shed update && shed start        # register what is switched on with Claude Code and Codex
 ```
 
-Git will show the deletion; keep it uncommitted on that machine or commit it on a branch of its own. The group's dependencies stay in `pyproject.toml`, which is harmless.
+The choice is saved in `~/.config/shed/features.toml` (`SHED_FEATURES_FILE` points elsewhere; the tests use it). The dashboard's Setup tab has a switch per feature that does the same, and switching off a feature that is still installed offers to uninstall it, in Terminal. A switched-off feature's tools leave `shed list` and are refused by `shed <tool>`, its scheduled jobs are skipped, its dashboard pages hide, and `shed update` neither registers nor sets it up. What it installed stays until you uninstall it, so switching it back on brings it straight back. Uninstall never touches a feature's own data: vault notes, sign-ins, the Lark send list, run history.
 
-Current groups:
+Current features:
 
-| Group | Tools | Where |
+| Feature | Tools | On by default |
 |---|---|---|
-| `core` | api-call, git-context, log-watch, branch-diff, version-stamp, npm-deps-check, agent-watch | every project, every device |
-| `core/database` | mongo-query, mongo-index-diff, redis-get | any machine with a database profile in `~/.config/mongo.toml` or `~/.config/redis.toml` |
-| `core/vault` | vault-projects, vault-recall, vault-open, vault-add, vault-mark, vault-init, vault-bump, vault-check, vault-status, vault-hook, vault-setup | every device; the Obsidian vault is `~/Obsidian/Claude`, or wherever `SHED_VAULT_DIR` points |
-| `agent` | session-stats, transcript-digest, graph-query | any machine with Claude Code transcripts or a graphify graph |
-| `SN` | sls-login, sls-logs, sls-csv, deployed-version, error-trace, meegle-search, meegle-item | the work machine; `sls-login` needs Playwright's Chromium |
-| `SN/lark` | lark-approval, lark-attachments, lark-doc, lark-files, lark-bitable, lark-app-access, lark-login, lark-send | the work machine (also finance-ai, through `--env-file`) |
-| `SN/autorunner` | bdo-incidents (+ `jobs` for its scheduled runs) | the work machine |
-| `research` | product-search, social-search, browser-fetch | any machine that wants marketplace and social research; needs Playwright's Chromium |
+| `git` | git-context, branch-diff, version-stamp | yes |
+| `dev` | api-call, log-watch, npm-deps-check | yes |
+| `database` | mongo-query, mongo-index-diff, redis-get; needs a profile in `~/.config/mongo.toml` or `~/.config/redis.toml` | yes |
+| `research` | product-search, social-search, browser-fetch; needs Playwright's Chromium | yes |
+| `vault` | the 13 `vault-*` tools and graph-query; the Obsidian vault is `~/Obsidian/Claude`, or wherever `SHED_VAULT_DIR` points | yes |
+| `agents` | agent-watch, session-stats, transcript-digest | yes |
+| `sls` | sls-login, sls-logs, sls-csv, error-trace, deployed-version; `sls-login` needs Playwright's Chromium | no |
+| `lark` | lark-approval, lark-attachments, lark-doc, lark-files, lark-bitable, lark-app-access, lark-login, lark-send, lark-inbox, lark-requests; needs sls (also used by finance-ai, through `--env-file`) | no |
+| `meegle` | meegle-search, meegle-item | no |
+| `autorunner` | bdo-incidents (+ `jobs` for its scheduled runs); needs sls | no |
 
 Credentials are per machine as well and never in the repo: `~/.config/lark.env`, `~/.config/lark-personal.env`, `~/.config/aliyun-sls.env`, `~/.config/api-call.toml`. `SHED_SKILLS_DIR` points the skills commands at another folder (the tests use it).
 
 ### The Obsidian vault
 
-The `core/vault` group reads, writes and checks the Obsidian vault that gives agents memory across sessions. The vault itself is a folder of notes outside this repo (`~/Obsidian/Claude` by default). Everything else ships here: the tools in `tools/core/vault/`, six `obsidian-*` skills in `skills/core/vault/`, and the standard docs in `docs/vault/`. Start with `docs/vault/README.md`; `docs/vault/How to Setup.md` holds the one prompt that sets up a machine and wires a project.
+The `vault` feature reads, writes and checks the Obsidian vault that gives agents memory across sessions. The vault itself is a folder of notes outside this repo (`~/Obsidian/Claude` by default). Everything else ships here: the tools in `tools/vault/`, six `obsidian-*` skills in `skills/vault/`, and the standard docs in `docs/vault/`. Start with `docs/vault/README.md`; `docs/vault/How to Setup.md` holds the one prompt that sets up a machine and wires a project.
 
 ```sh
 shed vault-projects                              # where the vault is, and its projects
@@ -195,11 +250,12 @@ shed vault-recall --query "gcash split error"    # ranked note hooks for the cur
 shed vault-open --slug <slug>                    # the one note
 shed vault-status                                # docs, project wiring, linked skills, directives
 shed vault-setup --dry-run                       # what this machine's vault side still lacks
+shed vault-scan                                  # the codebase scan's progress: files covered, units left
 ```
 
 `shed update` ends by running `shed vault-setup`, which creates the vault folder at the resolved path when there is none, installs Graphify (`uv tool install graphifyy`) and its `/graphify` skill for Claude Code and Codex, writes the Knowledge Graph and Vault Recall directives into `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md` (replacing a Vault Recall block that still names `ovault`, keeping the old file as `.bak`), and installs the Obsidian app with Homebrew on a Mac, each only when missing. A failed install is reported in the update's output and does not fail the update. A vault kept somewhere other than `~/Obsidian/Claude` must be named in `vault.env` before the first update, or an empty one is created there.
 
-A vault kept somewhere else is named once in `~/.config/shed/vault.env` as `SHED_VAULT_DIR=<path>`, which the terminal, the MCP servers and scheduled jobs all read; `--vault` points a single run at another one, and the tests set the variable. The library the vault tools share lives in `tools/core/vault/vault-recall/`.
+A vault kept somewhere else is named once in `~/.config/shed/vault.env` as `SHED_VAULT_DIR=<path>`, which the terminal, the MCP servers and scheduled jobs all read; `--vault` points a single run at another one, and the tests set the variable. The library the vault tools share lives in `tools/vault/vault-recall/`.
 
 ### Meegle setup
 
@@ -226,11 +282,10 @@ Both tools report per source or platform (`ok`, `note`, items), so one blocked s
 ## Adding a tool
 
 ```sh
-shed new my-tool        # copies tools/_template to tools/my-tool
-shed new SN/my-tool     # the same, inside the tools/SN group folder
+shed new git/my-tool    # copies tools/_template to tools/git/my-tool, inside an existing feature
 ```
 
-Then edit `tools/my-tool/tool.py`:
+Then edit `tools/git/my-tool/tool.py`:
 
 ```python
 from pydantic import BaseModel, Field
@@ -304,9 +359,11 @@ Each run is a JSON file under `~/.local/state/shed/runs/<job>/` holding the rend
 
 `shed start` and `shed cron install` write the agent to `~/Library/LaunchAgents`. If that folder is not writable (an installer may have left it owned by root), the agent is registered from `~/.local/state/shed/` instead and runs until the next reboot; `sudo chown $(whoami) ~/Library/LaunchAgents && shed start` makes it permanent. Re-registering waits for the old agent to exit and retries the bootstrap, because launchd refuses a new agent with "Bootstrap failed: 5: Input/output error" while the old one is still shutting down.
 
-The dashboard (`src/shed/ui.py`, stdlib `http.server`, no dependencies) opens with a health strip (all healthy, or which jobs are failing, with the last run and a per-second countdown to the next) and shows one card per job with its status, last run and a run-now button. A theme button in the top bar switches between following the Mac setting, light and dark. A job's page renders the latest result as facts and tables built from the tool's JSON (nothing tool-specific), with the CLI text, the tool's log and the raw JSON one click away, plus the run history with a page per run and the job's settings. `/tools` opens with a one-line index of every tool; each tool's flags and copyable examples fold out underneath. A tool can also ship `page.py` for a page of its own at `/page/<tool>`, which needs no job and can save a setting; such a page answers this machine only, never a tunnel, and `lark-send` has one (see [Lark sending](#lark-sending)). A tool can ship `view.py` beside its `tool.py` to give its jobs a page of their own at `/view/<job>`; `agent-watch` and `bdo-incidents` do; `/view/bdo-session` shows QAT and PROD status, the latest incident table and a timeline stitched from every kept run (window and env pickers in the header). Pages refresh themselves every 30 s, every 3 s while a run is in progress, and within about three seconds of any job recording a run (an open page polls `/api/stamp` and reloads its content when the stamp changes). A page is not refreshed while the cursor is in a field on it, so a half-typed entry is not wiped; it catches up when the cursor leaves the field. It binds to localhost only and has no authentication; never expose it on another interface by itself.
+The dashboard (`src/shed/ui.py`, stdlib `http.server`, no dependencies) opens with a health strip (all healthy, or which jobs are failing, with the last run and a per-second countdown to the next) and shows one card per job with its status, last run and a run-now button. A theme button in the top bar switches between following the Mac setting, light and dark. A job's page renders the latest result as facts and tables built from the tool's JSON (nothing tool-specific), with the CLI text, the tool's log and the raw JSON one click away, plus the run history with a page per run and the job's settings. `/tools` opens with a one-line index of every tool; each tool's flags and copyable examples fold out underneath. A tool can also ship `page.py` for a page of its own at `/page/<tool>`, which needs no job and can save a setting; such a page answers this machine only, never a tunnel, and `lark-send` has one (see [Lark sending](#lark-sending)). The run-now button, the Tunnels page's forms and agent events answer this machine only too, and the pages that carry the forms cannot be framed by another site. A tool can ship `view.py` beside its `tool.py` to give its jobs a page of their own at `/view/<job>`; `agent-watch` and `bdo-incidents` do; `/view/bdo-session` shows QAT and PROD status, the latest incident table and a timeline stitched from every kept run (window and env pickers in the header). Pages refresh themselves every 30 s, every 3 s while a run is in progress, and within about three seconds of any job recording a run (an open page polls `/api/stamp` and reloads its content when the stamp changes). A page is not refreshed while the cursor is in a field on it, so a half-typed entry is not wiped; it catches up when the cursor leaves the field. It binds to localhost only and has no authentication; never expose it on another interface by itself.
 
-`/tunnels` is the exception you choose on purpose: a table of Cloudflare quick tunnels. Add a local URL (`http://localhost:8000`), press Add and start, and a `cloudflared tunnel --url ...` process starts, detached from the dashboard; the row shows its state (starting, running since, unreachable since, stopped, failed with cloudflared's last line), the public `https://*.trycloudflare.com` address with a one-click copy button, and stop/remove. Each cloudflared also gets a local metrics port, and the dashboard asks its `/ready` endpoint every 3 seconds how many connections to Cloudflare it holds: running means at least one, unreachable means the process is alive but Cloudflare dropped it (the URL does not work until it reconnects; the row then says how long the Mac slept since the tunnel was last connected and shows cloudflared's latest error, and offers a restart, which makes a new URL), and starting covers the few seconds between the URL banner and the first connection. Rows persist in `~/.local/state/shed/tunnels.json`, with whether each tunnel is on and which process serves it. A tunnel stays on until you stop it: its cloudflared process outlives the dashboard, so `shed start` and `shed update` leave it running with the same URL and the new dashboard picks it up. After a reboot, or when its process died while the dashboard was down, a tunnel that was on is started again as the dashboard starts, with a new URL, because a quick tunnel cannot keep its address. `shed cron uninstall` stops the tunnels, since nothing would be left to stop them. Each tunnel's cloudflared output is in `~/.local/state/shed/tunnels/<id>.log`. If `cloudflared` is missing the page offers to install it with Homebrew (`shed update` does the same). A tunnel to the dashboard's own port is flagged on the row because it would expose this unauthenticated UI to anyone with the link. The JSON API (`/api/jobs`, `/api/jobs/<job>/latest`, `/api/jobs/<job>/runs`) serves the same data. So do the MCP tools `jobs-status`, `job-runs`, `job-result` and `job-run` for agents connected through `shed mcp` (`claude mcp add --scope user tool-shed -- shed mcp --group core`; add `--group jobs` wherever the job tools are wanted).
+`/setup` (the Setup tab) shows what this machine has installed and wired, each gap with the command that fixes it and a copy button. Its one button, **Set up this machine**, opens Terminal on a script that installs uv if it is missing, runs `uv run shed update`, makes the dashboard agent permanent with `sudo chown` (Terminal asks for your password) only when `~/Library/LaunchAgents` is not writable, then runs `shed start`; reload the tab when it says Done. It runs in Terminal because only your own shell finds `claude` and `codex` and can ask for the password. The Shed section covers what `shed update` and `shed start` set up: the global `shed`, `uv`, Chromium for the global shed and the repo venv, `cloudflared`, Claude Code and Codex, the shed's MCP servers registered in each (missing, running something else, registered for a switched-off feature, or left over from a group that no longer exists), the skills linked into `~/.claude/skills`, the agent event hooks, and whether the dashboard agent survives a reboot. The vault adds the Vault section (what `shed vault-setup` sets up, the vault skills and whether the vault docs agree with their registry) and Vault projects (each project's notes, repo, versions, last graph export, codebase scan progress and wiring problems). A strip at the top says what is missing or needs attention. The page answers this machine only. A tool adds rows of its own with a `setup.py` beside its `tool.py`, whose `sections()` returns `SetupSection` and `SetupRow` from `shed`.
+
+`/tunnels` is the exception you choose on purpose: a table of Cloudflare quick tunnels. Add a local URL (`http://localhost:8000`), press Add and start, and a `cloudflared tunnel --url ...` process starts, detached from the dashboard; the row shows its state (starting, running since, unreachable since, stopped, failed with cloudflared's last line), the public `https://*.trycloudflare.com` address with a one-click copy button, and stop/remove. Each cloudflared also gets a local metrics port, and the dashboard asks its `/ready` endpoint every 3 seconds how many connections to Cloudflare it holds: running means at least one, unreachable means the process is alive but Cloudflare dropped it (the URL does not work until it reconnects; the row then says how long the Mac slept since the tunnel was last connected and shows cloudflared's latest error, and offers a restart, which makes a new URL), and starting covers the few seconds between the URL banner and the first connection. Rows persist in `~/.local/state/shed/tunnels.json`, with whether each tunnel is on and which process serves it. A tunnel stays on until you stop it: its cloudflared process outlives the dashboard, so `shed start` and `shed update` leave it running with the same URL and the new dashboard picks it up. After a reboot, or when its process died while the dashboard was down, a tunnel that was on is started again as the dashboard starts, with a new URL, because a quick tunnel cannot keep its address. `shed cron uninstall` stops the tunnels, since nothing would be left to stop them. Each tunnel's cloudflared output is in `~/.local/state/shed/tunnels/<id>.log`. If `cloudflared` is missing the page offers to install it with Homebrew (`shed update` does the same). A tunnel to the dashboard's own port is flagged on the row because it would expose this unauthenticated UI to anyone with the link. The JSON API (`/api/jobs`, `/api/jobs/<job>/latest`, `/api/jobs/<job>/runs`) serves the same data. So do the MCP tools `jobs-status`, `job-runs`, `job-result` and `job-run` for agents connected through `shed mcp` (`claude mcp add --scope user tool-shed-git -- shed mcp --group git`; add `--group jobs` wherever the job tools are wanted).
 
 Override the file locations with `SHED_CRON_FILE` and `SHED_STATE_DIR` (the tests do).
 
@@ -336,26 +393,32 @@ The result and the page carry prompt and command text, cut to `--max-chars`. Com
 
 ## Adding a skill
 
-A skill is the judgment around a tool: when to run it, which flags, how to read the columns, how to report. Put it in `skills/<name>/SKILL.md` with the usual frontmatter (`name` equal to the folder, a `description` that lists the phrases that should trigger it). Keep it prose only: anything that needs code becomes a tool the skill calls by name. Run `shed skills link` once; after that, editing the file is enough.
+A skill is the judgment around a tool: when to run it, which flags, how to read the columns, how to report. Put it in `skills/<feature>/<name>/SKILL.md`, in the same feature folder as its tool, with the usual frontmatter (`name` equal to the folder, a `description` that lists the phrases that should trigger it). Keep it prose only: anything that needs code becomes a tool the skill calls by name. Run `shed skills link` once; after that, editing the file is enough.
 
 ## Layout
 
 ```
 pyproject.toml       deps, scripts, ruff / pyright / pytest config (uv.lock is committed)
 src/shed/cli.py      command dispatcher (list, help, new, mcp, <tool>)
-src/shed/define.py   Tool and ToolContext
-src/shed/registry.py discovers every tool.py under tools/, at any depth
+src/shed/define.py   Tool and ToolContext, and the Setup tab's SetupSection and SetupRow
+src/shed/registry.py discovers every tool.py under tools/<feature>/
 src/shed/args.py     pydantic model -> CLI flags -> validated input
 src/shed/mcp_server.py  MCP stdio server over the same tool definitions
 src/shed/scaffold.py implements `shed new`
 src/shed/skills.py   implements `shed skills` and `shed skills link`
 src/shed/cron.py     jobs, run records, due logic, the launchd agent (`shed cron`, `shed runs`)
 src/shed/ui.py       the localhost dashboard and JSON API (`shed ui`)
+src/shed/setup_report.py  the Setup tab's checks, against a Machine passed in
+src/shed/setup_button.py  the Setup tab's buttons: the setup and uninstall scripts they open in Terminal
+src/shed/agent_configs.py  the MCP servers registered in Claude Code's and Codex's configs
 src/shed/lib/        shared helpers: sh(), ToolError, result rendering
-tools/<group>/<name>/  one folder per tool: tool.py + test_tool.py + whatever it needs; the group folder
-                     (core, core/vault, SN, SN/lark, agent, ...) is what `shed mcp --group` serves and can be left out
+src/shed/features.py which features are switched on (feature.toml + ~/.config/shed/features.toml)
+src/shed/uninstall.py what a feature installed, and `shed features uninstall`
+tools/<feature>/<name>/  one folder per tool: tool.py + test_tool.py + whatever it needs; the feature folder
+                     (git, dev, database, research, vault, agents, sls, lark, meegle, autorunner) holds a
+                     feature.toml and is what `shed mcp --group` serves and a machine switches on or off
 tools/_template/     starting point copied by `shed new`
-skills/<group>/<name>/  SKILL.md only: prose for Claude Code around a tool, linked into ~/.claude/skills
+skills/<feature>/<name>/  SKILL.md only: prose for Claude Code around a tool, linked into ~/.claude/skills
 tests/               host tests (args, CLI, MCP, scaffold)
 docs/DESIGN.md       the decisions behind all of this
 docs/vault/          the Obsidian vault's standard docs: format, version registry, setup runbook

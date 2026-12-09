@@ -14,21 +14,21 @@ These standards define what good code looks like in this repo. They are used whe
 
 ## Naming
 
-- Must: A tool's folder and its `name` are the same kebab-case string (`tools/core/log-watch/` holds `log-watch`). Python modules, functions and variables are snake_case, classes PascalCase, module constants UPPER_CASE. <!-- src: code 29/29 tools, 978/978 functions, 228/228 classes -->
+- Must: A tool's folder and its `name` are the same kebab-case string (`tools/dev/log-watch/` holds `log-watch`). Python modules, functions and variables are snake_case, classes PascalCase, module constants UPPER_CASE. <!-- src: code 29/29 tools, 978/978 functions, 228/228 classes -->
 - Must: `Input` fields and JSON result keys are snake_case. <!-- src: code 231/231 fields -->
 - Prefer: Boolean inputs are bare flag names (`dry_run`, `strict`, `headed`), because each becomes a CLI flag. <!-- src: code 40/40 boolean fields -->
 - Prefer: Names that describe intent over names that describe implementation. Avoid abbreviations except widely known ones (id, url, http, db). <!-- src: default -->
-- Must: Use the project's terms consistently (tool, group, skill, job, run record, view, seam); don't introduce synonyms for existing concepts. <!-- src: docs/DESIGN.md -->
+- Must: Use the project's terms consistently (tool, feature, group, skill, job, run record, view, seam; a feature is what the CLI and JSON call a group); don't introduce synonyms for existing concepts. <!-- src: docs/DESIGN.md -->
 
 ## File and folder structure
 
-`src/shed/` is the host (CLI, MCP server, registry, scheduler, dashboard) and `src/shed/lib/` its small shared library. `tools/<group>/<name>/` holds one tool per folder: `tool.py`, `test_tool.py`, an optional `view.py`, and that tool's helpers and fixtures. `skills/<group>/<name>/SKILL.md` holds prose skills, `tests/` the host tests, `docs/` the design record and specs. <!-- src: AGENTS.md -->
+`src/shed/` is the host (CLI, MCP server, registry, scheduler, dashboard) and `src/shed/lib/` its small shared library. `tools/<feature>/<name>/` holds one tool per folder, inside one of the feature folders (each with a `feature.toml`): `tool.py`, `test_tool.py`, an optional `view.py`, and that tool's helpers and fixtures. `skills/<feature>/<name>/SKILL.md` holds prose skills, `tests/` the host tests, `docs/` the design record and specs. <!-- src: AGENTS.md -->
 
 - Must: Put new code where similar code already lives. Don't create new top-level folders or new structural patterns without a reason stated in the plan. <!-- src: default -->
-- Must: Host code and host tests (`src/`, `tests/`) depend on the `core` group only. A tool imports only tools in its own group tree (a parent group counts), never a sibling subtree. <!-- src: AGENTS.md -->
-- Must: Code only one tool needs stays in that tool's folder. A helper moves into `src/shed/lib/` only once a second tool needs it. <!-- src: docs/DESIGN.md section 6 -->
+- Must: Host code names no feature; the starter set and the needs live in each feature's `feature.toml`. A tool imports only tools in its own feature or in a feature its `feature.toml` needs (`tests/test_tree.py` checks this). <!-- src: AGENTS.md -->
+- Must: Code only one tool needs stays in that tool's folder. A helper moves into `src/shed/lib/` only once a second tool needs it. A helper that only the tools of one feature share, and that knows that feature's service, stays in the feature beside the tool that owns it and is loaded through the registry (the Lark client beside `lark-approval`; the sign-in, the owner-only record and the plain-text renderer beside `lark-login`). <!-- src: docs/DESIGN.md sections 6 and 21 -->
 - Must: Reach another tool's module through `shed.registry` (`load_tool`, `load_tool_module`), not by file path. <!-- src: docs/DESIGN.md section 11 -->
-- Must: Tests live beside what they test: `tools/<group>/<name>/test_tool.py` (and `test_view.py`) for a tool, `tests/test_<module>.py` for the host. Every tool folder has a `test_tool.py`. <!-- src: code 29/29 tools -->
+- Must: Tests live beside what they test: `tools/<feature>/<name>/test_tool.py` (and `test_view.py`) for a tool, `tests/test_<module>.py` for the host. Every tool folder has a `test_tool.py`. <!-- src: code 29/29 tools -->
 - Must: A skill holds prose only: no code and no copy of a tool's output format. <!-- src: AGENTS.md -->
 - Prefer: One main concept per file. Split a file when it serves unrelated concerns. <!-- src: default -->
 
@@ -36,7 +36,7 @@ These standards define what good code looks like in this repo. They are used whe
 
 - Must: A tool is one `TOOL = Tool(...)`. Its `run(params, ctx)` returns data (a pydantic model) and never prints; progress goes through `ctx.log()`. <!-- src: AGENTS.md; code 29/29 tools, 0 print calls -->
 - Must: Every `Input` field has a `description`, and its type is one of str, int, float, bool, Literal of str, str Enum, lists of those, optionally `| None`. <!-- src: AGENTS.md; code 231/231 fields -->
-- Must: Run external commands with `sh()` from `shed` (a program plus an argument list), never `subprocess` directly and never a shell string. <!-- src: AGENTS.md; code 26 sh() calls, 0 direct subprocess calls in tools -->
+- Must: Run external commands with `sh()` from `shed` (a program plus an argument list), never `subprocess` directly and never a shell string. A process that must outlive the run that starts it is started with `spawn_detached` from `shed.lib.shell`, which takes an argument list too. <!-- src: AGENTS.md; code 26 sh() calls, 0 direct subprocess calls in tools -->
 - Must: Read credentials with `require_env` or `load_env_file` from `shed.lib.env`. Direct `os.environ` reads are for optional, non-secret overrides only (paths, endpoints, switches). <!-- src: code 9 tool files use the helpers; the 9 direct reads are all non-secret -->
 - Must: Import heavy SDKs inside `run()` behind a seam (a `make_client` function or a module-level `transport`, `driver` or `probe` object), never at a tool module's top level. <!-- src: AGENTS.md -->
 - Must: Resolve relative paths against `ctx.cwd`. <!-- src: AGENTS.md -->
@@ -72,9 +72,9 @@ Limits apply to new and changed code. Touching an oversized legacy file means no
 - Must: Add or update tests for every change in behavior. <!-- src: default -->
 - Must: Every bug fix includes a test that fails without the fix. <!-- src: default -->
 - Must: A tool test loads the tool through `shed.registry` (`load_tool`, and `load_tool_module` for its module) and drives `run()` with a stub `ToolContext`. <!-- src: AGENTS.md; code 31/31 tool test files -->
-- Must: Tests run offline: no network, no real home folder, no real credentials, no browser. Replace the tool's seam with `monkeypatch`, use `tmp_path`, and point state at temporary folders with the environment overrides (`SHED_CRON_FILE`, `SHED_STATE_DIR`, `SHED_SKILLS_DIR`, `SHED_BROWSER_DIR`, `SHED_LARK_SESSION`, `SHED_LARK_SETTINGS`, `CLAUDE_PROJECTS_DIR`). <!-- src: AGENTS.md; code 91 monkeypatch sites -->
+- Must: Tests run offline: no network, no real home folder, no real credentials, no browser. Replace the tool's seam with `monkeypatch`, use `tmp_path`, and point state at temporary folders with the environment overrides (`SHED_FEATURES_FILE`, `SHED_CRON_FILE`, `SHED_STATE_DIR`, `SHED_SKILLS_DIR`, `SHED_BROWSER_DIR`, `SHED_LARK_SESSION`, `SHED_LARK_SETTINGS`, `CLAUDE_PROJECTS_DIR`). <!-- src: AGENTS.md; code 91 monkeypatch sites -->
 - Must: Tests are deterministic. Time comes from the tool's own seam (a `now` argument or a patched `now_manila`), never the real clock. <!-- src: default; code 5 files patch now_manila -->
-- Must: Host tests pass with every optional group folder deleted. <!-- src: AGENTS.md -->
+- Must: Host tests pass whatever features this machine has switched on: they point `SHED_FEATURES_FILE` at a temp file (an autouse fixture does it). <!-- src: AGENTS.md -->
 - Prefer: Assert on returned data and rendered text, not on how a helper parsed or classified something. <!-- src: docs/DESIGN.md section 8 -->
 - Prefer: Test names are sentences that describe the behavior (`test_groups_an_error_into_a_timeline`). <!-- src: code -->
 
@@ -95,7 +95,7 @@ Expected scale: one developer on one Mac. The dashboard is a localhost viewer, n
 - Must: Don't log, return or record secrets or tokens. A tool that returns log lines or other free text cuts or withholds lines that carry credentials. <!-- src: code (log-watch redaction, error-trace withheld lines) -->
 - Must: The research tools never sign in on the user's behalf, never store or type a password, and never use a logged-in profile from a scheduled job. <!-- src: AGENTS.md -->
 - Must: The dashboard binds to localhost only. <!-- src: docs/DESIGN.md section 10 -->
-- Must: A tool page (`page.py`), and any new dashboard route that saves a setting, answers this machine only through `local_request` in `src/shed/ui.py`: a loopback peer, a localhost `Host`, no forwarding header, and the dashboard's own `Origin` on a save. The page and its 403 and 413 answers also forbid framing by another site (`frame=False`), since a click inside a framed page would carry that `Origin`. The run-now and tunnels routes predate this rule. <!-- src: docs/DESIGN.md section 10 -->
+- Must: A tool page (`page.py`), and any new dashboard route that saves a setting, answers this machine only through `local_request` in `src/shed/ui.py`: a loopback peer, a localhost `Host`, no forwarding header, and the dashboard's own `Origin` on a save. The page and its 403 and 413 answers also forbid framing by another site (`frame=False`), since a click inside a framed page would carry that `Origin`. The run-now and tunnel forms are held to the same check, and the pages that carry them (the job list, each job page, the Tunnels page) forbid framing too. Agent events pass it without requiring an `Origin` (a hook sends none), but refuse one that is not the dashboard's own. The Setup tab shows home-folder paths and how the agents are set up, so it answers this machine only and forbids framing as well, and its button (`POST /setup/run`, which opens Terminal on the setup script) takes the save check, `Origin` included. <!-- src: docs/DESIGN.md section 10 -->
 - Must: Nothing posts a message to Lark except `lark-send`, and only to a chat on the send list in `~/.config/shed/lark.toml`. Anything else that needs to post a message goes through `lark-send`, and nothing takes a chat id as a destination. <!-- src: docs/DESIGN.md section 18 -->
 
 ## Comments and documentation
@@ -103,7 +103,7 @@ Expected scale: one developer on one Mac. The dashboard is a localhost viewer, n
 - Prefer: Comments explain why, not what. <!-- src: default -->
 - Must: A change to a tool's inputs or result shape bumps that tool's `version` and adds a line under `## [Unreleased]` in `CHANGELOG.md`. Every user-visible change is listed there. <!-- src: AGENTS.md -->
 - Must: Changing a convention updates `docs/DESIGN.md` and `tools/_template/` in the same change. <!-- src: AGENTS.md -->
-- Must: Update `README.md` when a change affects how something is used or configured, including the group table when a tool is added or moved. <!-- src: default -->
+- Must: Update `README.md` when a change affects how something is used or configured, including the feature table when a tool is added or moved. <!-- src: default -->
 - Prefer: A module docstring says what the tool does; functions get a one-line docstring when the name does not say enough. <!-- src: code 223 one-line docstrings against 12 multi-line -->
 - Prefer: A new tool sets its `version` explicitly. <!-- src: code 17/29 tools -->
 

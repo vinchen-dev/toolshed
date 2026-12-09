@@ -3,7 +3,7 @@ tags:
   - meta
   - howto
 format_version: "2.2.0"
-mirrors_setup: "2.1.0"     # human mirror of graphify-obsidian-setup.md (this doc has no independent version; keep in step)
+mirrors_setup: "2.2.0"     # human mirror of graphify-obsidian-setup.md (this doc has no independent version; keep in step)
 updated: 2026-12-03
 ---
 
@@ -80,10 +80,14 @@ Driven entirely by [[graphify-obsidian-setup]]:
    (After this, `/obsidian-setup` is available for your next project.)
 3. **Wire the current project**: gitignore + `.graphifyignore`, create the project hub + folders
    (`shed vault-init`, which also creates the vault on a machine that has none), build the graph
-   (`/graphify`), make the post-commit hook re-export into Obsidian (`shed vault-hook`), and scan the codebase
-   to populate `specs/` `knowledge/` `reference/` and fill the hub (it asks for approval before writing notes).
-4. **Verify** with `shed vault-status` + `shed vault-check` and a test commit, then report back — including
-   anything it installed and the in-app click left for you.
+   (`/graphify`), make the post-commit hook re-export into Obsidian (`shed vault-hook`), and scan the whole
+   codebase into the vault. The scan first writes a scan document (`scan.md` beside the hub, `shed vault-scan`)
+   with an overview and a map that slices the repo into 1–3 chunks and on down to single units, every file
+   accounted for. It asks for your approval of that map, then writes one spec note per unit, the findings
+   worth a note, and the hub's summary, stack and Key Paths (`shed vault-hub`). An interrupted scan continues
+   from the document.
+4. **Verify** with `shed vault-status`, `shed vault-check`, `shed vault-scan` and a test commit, then report
+   back — including anything it installed and the in-app click left for you.
 
 ---
 
@@ -106,3 +110,4 @@ Driven entirely by [[graphify-obsidian-setup]]:
 | Add a new note type / folder to the vault format | invoke the `obsidian-format-update` skill |
 | Bring existing projects up to date after a format/setup version bump | `/obsidian-migrate-projects` |
 | Check whether a project's notes are still true (weekly/monthly) | `/obsidian-maintenance` |
+| Refresh the vault after big code changes | ask `/obsidian-setup` to re-scan; `shed vault-scan` lists the units whose files changed |

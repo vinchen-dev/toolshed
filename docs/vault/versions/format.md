@@ -3,13 +3,29 @@ tags:
   - meta
   - changelog
 tracks: FORMAT
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # FORMAT.md — changelog
 
 Version history and per-version migration checklists for [[FORMAT]]. Registry: [[VERSIONS]].
 [[FORMAT]]'s *Migrating* section points here.
+
+### 2.10.0 — 2026-12-03
+- **The scan document.** A project folder may hold `scan.md` beside the hub: the working document of the
+  codebase scan (setup 2.2.0, Step 8) — Overview, a Map of chunks and units with their files, Skipped,
+  Findings, and the Inventory and Coverage that `shed vault-scan` writes. It is not a note: the hub does not
+  route it, recall never reads it, and `shed vault-check` no longer reports it as a stray entry. FORMAT.md
+  gained a *Scan Document* section and a `scan.md` line in *Folder Layout*.
+- **Index notes may group their parts under headings** (*Documenting a Multi-Part Feature*). A scan's smaller
+  chunks become those headings, so slicing deeper than one topic level needs no nested folder.
+  `shed vault-add --section <heading>` lists a part under one.
+- **Index notes have no word budget**, the same rule the hub has had since 2.9.0: an index holds one router line
+  per part and recall returns only the matching ones. A scanned chunk with sixty units gives a 1,200-word index;
+  `shed vault-check` no longer flags it as oversize.
+- Additive — MINOR.
+- **Migration:** none. Existing notes and index notes stay valid; `shed vault-bump --all` re-stamps the hubs
+  when convenient.
 
 ### 2.9.1 — 2026-12-02
 - **Tool names only.** FORMAT.md → *AI Agent Access* and *Rules* name the shed's vault tools

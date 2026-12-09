@@ -4,6 +4,24 @@ A collection of CLI and MCP tools for AI coding agents, run for one person on th
 
 ## Language
 
+### Features
+
+**Feature**:
+A top-level folder of tools/ with a feature.toml, holding the tools (and, in skills/, the skills) for one purpose, such as git, vault or lark. Each machine switches features on or off; the CLI and JSON call a feature a group (`--group`, `shed mcp groups`).
+_Avoid_: module, plugin, package; "group" for anything else in prose, since a Lark group is a chat
+
+**Starter set**:
+The features a machine has on before it has chosen any: git, dev, database, research, vault and agents.
+_Avoid_: defaults, core
+
+**Switched off**:
+A feature this machine has turned off: its tools are refused and hidden at once, and what it installed stays until it is uninstalled.
+_Avoid_: disabled (a job's `enabled = false`), removed
+
+**Uninstall**:
+Removing what the shed set up for a switched-off feature on this machine: its MCP registration, skill links, event hooks and, when asked, scheduled jobs. Never the feature's own data.
+_Avoid_: delete, purge
+
 ### Lark messages
 
 **Owner**:
@@ -69,3 +87,23 @@ _Avoid_: summary, report, reminder
 **Job alert**:
 A message the personal bot posts to the default chat because a scheduled job is failing, or because a job's result flags something for the owner's attention.
 _Avoid_: notification, push, warning
+
+**Mention alert**:
+A message the personal bot posts to the default chat because the owner was mentioned, sent once per mention.
+_Avoid_: mention notification, ping, digest (a digest repeats and lists the pending mentions)
+
+**Request**:
+A message the owner posts in the default chat that mentions the personal bot, asking for an investigation.
+_Avoid_: command, prompt, task, ask
+
+**Material**:
+The messages a request is about: the one it replies to, or what the owner forwarded or wrote in the default chat just before it.
+_Avoid_: context, attachment, payload
+
+**Investigation**:
+One read-only agent session the shed starts to work on a request.
+_Avoid_: job, run, task
+
+**Findings**:
+The message the personal bot posts to the default chat with what an investigation found.
+_Avoid_: report, answer (answered is a state of a mention), reply

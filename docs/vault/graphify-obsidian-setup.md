@@ -2,8 +2,8 @@
 tags:
   - meta
   - template
-doc_version: "2.1.0"
-aligns_with_format: "2.9.1"
+doc_version: "2.2.0"
+aligns_with_format: "2.10.0"
 updated: 2026-12-03
 ---
 
@@ -17,7 +17,7 @@ WHAT/HOW: code structure) — onto the repository the user pointed you at.
 The user hands you one short prompt (see [[How to Setup]]); that prompt sends you here. Do not ask the
 user to run a pile of commands — you run them, **including installing any missing software** (see
 *Bootstrap* below). Only stop when this runbook explicitly says to (an install fails or needs elevation, or
-the Step 8 note proposal needs approval).
+the Step 8 scan map needs approval).
 
 See also: [[FORMAT]] (vault layout). Registry: [[VERSIONS]] · history: [[versions/setup]].
 
@@ -25,7 +25,7 @@ See also: [[FORMAT]] (vault layout). Registry: [[VERSIONS]] · history: [[versio
 > `aligns_with_format` records which [[FORMAT]] version its vault-layout references match.
 
 > **Where things live.** This runbook, [[FORMAT]], [[VERSIONS]] and the skills ship with **tool-shed** (these
-> docs in `docs/vault/`, the skills in `skills/core/vault/`, the tools in `tools/core/vault/`). The **vault** is a separate
+> docs in `docs/vault/`, the skills in `skills/vault/`, the tools in `tools/vault/`). The **vault** is a separate
 > folder that holds only notes: `Projects/`, `Home.md` and Obsidian's own settings. Nothing in the vault is
 > tooling, and nothing in tool-shed is a note.
 
@@ -41,7 +41,7 @@ through.
 | # | Piece | Check | If missing — install |
 |---|---|---|---|
 | 1 | `uv` | `uv --version` | macOS with Homebrew: `brew install uv` · macOS without Homebrew / Linux: `curl -LsSf https://astral.sh/uv/install.sh \| sh` · Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"` |
-| 2 | tool-shed, with its `core/vault` group | `shed vault-projects --help` | Clone it and run its one setup command: `git clone https://github.com/vinchen-dev/toolshed.git ~/Desktop/Projects/tool-shed && cd ~/Desktop/Projects/tool-shed && uv run shed update`. On a machine that already has the clone: `git pull`, then `uv run shed update` |
+| 2 | tool-shed, with its `vault` feature | `shed vault-projects --help` | Clone it and run its one setup command: `git clone https://github.com/vinchen-dev/toolshed.git ~/Desktop/Projects/tool-shed && cd ~/Desktop/Projects/tool-shed && uv run shed update`. On a machine that already has the clone: `git pull`, then `uv run shed update` |
 | 3 | `graphify` CLI | `graphify --help` | `uv tool install graphifyy` (PyPI package is **`graphifyy`**, double-y; the CLI is `graphify`) |
 | 4 | `/graphify` skill | a `graphify/SKILL.md` exists in your user skill dir (Step 1 table) | `graphify install --platform claude` or `--platform codex` (see `graphify install --help` for other agents) |
 | 5 | Obsidian app | macOS: `/Applications/Obsidian.app` exists · Windows: `winget list --id Obsidian.Obsidian` · Linux: `command -v obsidian` or `flatpak info md.obsidian.Obsidian` | macOS: `brew install --cask obsidian` · Windows: `winget install -e --id Obsidian.Obsidian` · Linux: `flatpak install -y flathub md.obsidian.Obsidian` |
@@ -74,7 +74,7 @@ Rules:
   final report whenever you created the vault or installed the app: *Open folder as vault* → `<VAULT-ROOT>`.
 
 `graphify install` is what registers the **`/graphify`** skill and graph-first behaviour — that skill is
-**not** one of the shed's skills, so don't look for it in `skills/core/vault/`. Step 1 links only the shed's own
+**not** one of the shed's skills, so don't look for it in `skills/vault/`. Step 1 links only the shed's own
 skills — `/graphify` is never one of them.
 
 Substitute throughout:
@@ -145,7 +145,7 @@ Known roots so far (hints, not defaults): macOS `~/Obsidian/Claude`; one Windows
 
 ## Step 1 — Link the shed's vault skills (once per machine)
 
-The shed ships six vault skills in `<SHED>/skills/core/vault/`. **Those files are the source of truth**; each agent
+The shed ships six vault skills in `<SHED>/skills/vault/`. **Those files are the source of truth**; each agent
 loads them through a link in its own user skill directory, so an edit in tool-shed (or a `git pull`) is live at
 once and nothing ever needs syncing. `shed update` already linked them for Claude Code. To link or re-link by
 hand:
@@ -174,7 +174,7 @@ including the Step 8 codebase scan), **`obsidian-audit`**, **`obsidian-recall`**
 **`obsidian-migrate-projects`**, **`obsidian-maintenance`** (a weekly/monthly per-project sweep that re-checks
 whether the project's notes still match the current code and proposes fixes).
 
-> **Keeping them current.** Edit skills in tool-shed (`skills/core/vault/`), never through a copy. `shed vault-status`
+> **Keeping them current.** Edit skills in tool-shed (`skills/vault/`), never through a copy. `shed vault-status`
 > lists any skill that is not linked for an agent on this machine.
 
 ## Step 2 — Ensure the global directives are present (once per machine)
@@ -282,7 +282,8 @@ project, so a stale value later flags a re-wire). Same command on every OS.
 
 It **never overwrites an existing hub** — on an already-wired project it stops with an error, which is what you
 want. Pass `--summary "<one paragraph>"` and `--stack "<tech · tech>"` if you already know them; otherwise the
-hub keeps two placeholders that Step 8 fills.
+hub keeps two placeholders that Step 8 fills with `shed vault-hub`, the tool that sets an existing hub's
+summary, stack line and Key Paths table.
 
 There is no project list to maintain by hand: `shed vault-projects` lists every project in the vault.
 
@@ -407,101 +408,173 @@ then `shed vault-hook`.
 `--body` text; on PowerShell (no heredoc), or whenever a file is easier, put the body in a file and pass
 `--body-file <file>` instead.
 
-## Step 8 — Populate the vault from the codebase (the initial scan)
+## Step 8 — Scan the codebase into the vault (systematic and resumable)
 
-Read the codebase and fill the vault with what can be **derived from the code**. This is the one-time initial
-population. (Capturing knowledge from a *work session* later is `/obsidian-audit` — a different job; don't
-conflate them.)
+Read the **whole** codebase and fill the vault with what can be **derived from the code**. (Capturing knowledge
+from a *work session* later is `/obsidian-audit` — a different job; don't conflate them.)
 
-**Re-scan mode:** if the project is already wired and you were asked only to refresh the derived notes after
-the codebase changed a lot, skip Steps 1–7 and run just this step.
+The scan runs on the **scan document**, `<VAULT>/scan.md` (FORMAT.md → *Scan Document*). It is written before
+anything else and kept current at every step, so nothing depends on what you remember. If your context is
+reset, a subagent takes over, or a new session continues the scan, **read `scan.md` first** and carry on from
+the unit its Coverage names under *Continue with*. Never hold a finding in your head — write it into the
+document the moment you notice it.
 
 **First read** `<SHED>/docs/vault/FORMAT.md` for the note types, the rules (atomic, high-signal hooks, topic
-grouping) and note structure. You do not need the version numbers — `shed vault-add` stamps them.
+grouping), index notes and the scan document. You do not need the version numbers — the tools stamp them.
 
-### What to scan
+**Re-scan:** if the project already has `scan.md` and you were asked to refresh the vault after the code
+changed, skip Steps 1–7 and go to *8.7 Re-scan*.
 
-Read in this order:
-1. Entry point(s) — `server.js`, `index.js`, `main.py`, `app.py`, or equivalent
-2. Route / controller files
-3. Service / domain logic files
-4. Models and schemas
-5. Utilities and middleware
-6. Config, constants, and environment variable references (`.env.example`, `CLAUDE.md`)
+### 8.1 Start the document
 
-Use `graphify query "<question>"` to locate files quickly — the graph is already built (Step 5).
+```bash
+shed vault-scan --start
+```
 
-### What to fill
+It lists every file the scan must account for — tracked files and the untracked ones git does not ignore, minus
+`.graphifyignore` — and writes `scan.md` with that inventory by folder, with file and line counts.
 
-| Target | Fill with |
-|--------|-----------|
-| `specs/` | How the main flow works as built — entry points, key pipelines, data flow. One note per major feature or flow. |
-| `knowledge/` | API quirks, non-obvious patterns, gotchas visible in the code. Only if genuinely surprising — not obvious from reading the file. |
-| `reference/` | External endpoints, base URLs, third-party service names, env var names for credentials. |
-| Hub `<One-paragraph summary.>` | What the system does, derived from the entry point and services. |
-| Hub `**Stack:**` | The actual stack found in `package.json`, `requirements.txt`, imports, or equivalent. |
-| Hub `## Key Paths` table | Entry point, key services, key models — with their real file paths. |
+### 8.2 Write the Overview first
 
-**Cannot derive from code — skip entirely:** `decisions/` (the "why" behind a choice isn't in code — ask the
-human later), `plans/` (future intent — only the human knows), `preferences/` (a convention is a rule the
-human sets — a pattern visible in code isn't one — and conventions already in the repo's `CLAUDE.md`/`AGENTS.md`
-are loaded from there, not mirrored), `graphify-auto/` (machine-generated).
+Read `graphify-out/GRAPH_SUMMARY.md` (entry points, most-connected nodes, communities), the entry points
+themselves and the repo's own `README`/`CLAUDE.md`/`AGENTS.md`. Write the document's `## Overview`: what the
+whole codebase is and does, its main parts, and how they connect. It frames the map and later becomes the hub
+summary.
+
+### 8.3 Slice the repo, top-down
+
+Fill `## Map` one level at a time:
+
+1. **1–3 chunks** for the whole repo: `### <chunk> — <what it is>`. The first word is a kebab-case slug and
+   becomes the topic folder `specs/<chunk>/`. Split by what the code does (the graph's communities help), not
+   only by top-level folder.
+2. **Slice each chunk** into smaller chunks (`#### <name>`), and those again (`#####`, `######`), while a piece
+   still holds more than one concept.
+3. **Stop at a unit**: one concept one atomic note can describe — a module, a tool, a pipeline stage, a model
+   with its schema. Write it as a line under its smallest chunk:
+   ```
+   - [ ] <chunk>-NN-<unit> — <hook: what its note will answer> · `path/file.py` `path/folder/`
+   ```
+   The slug is its note's slug (number a chunk's units in reading order); the paths are files, folders ending
+   in `/`, or globs whose `*` may cross folders.
+4. **Skipped**: each file that deserves no note — lockfiles, licences, fixtures, binary assets — goes under
+   `## Skipped` with its reason: `` - `path` — why ``.
+
+Run `shed vault-scan` after each level. It rewrites the document's `## Coverage` and names what is still wrong;
+fix it before the next level:
+
+- **Not covered** — a file in no unit and not skipped. Every file has exactly one owner.
+- **In two places** — a file in two units, or in a unit and in Skipped.
+- **Paths that match nothing** — a typo, or a file that is gone.
+- **Too large for one note** (over 1,000 lines, not counting test files; `shed vault-scan --max-lines <n>`
+  changes the limit) — slice
+  the unit further, or keep it when it truly is one concept.
+- **Problems** — the Map's shape: more than 3 chunks, a unit outside a chunk, a duplicate or non-kebab slug,
+  a unit with no files, a skipped path with no reason, an empty Overview.
+
+The map is ready when nothing is uncovered, in two places or unmatched, and no problem is left.
+
+### 8.4 Confirm before writing notes
+
+Show the user the Overview, the Map (chunks, smaller chunks, each unit with its hook and files) and Skipped — it
+is all in `<VAULT>/scan.md`, which Obsidian displays. **Wait for explicit approval before writing any note or
+touching the hub.** Apply the changes asked for to the document and run `shed vault-scan` again.
+
+### 8.5 Write the notes, chunk by chunk
+
+For each chunk:
+
+1. **Its index note**, `<chunk>-00-index`: the chunk's overview, the rules that span its units, and one heading
+   per smaller chunk (the same text as in the Map), each with a line on what it holds.
+   ```bash
+   shed vault-add --type specs --topic <chunk> --slug <chunk>-00-index --hook '<what the chunk is>' --body-file <file>
+   ```
+2. **One spec note per unit**, in Map order. Read **every file** the unit lists before writing. The body says
+   what the unit does, its entry points, its inputs and outputs, what it depends on and what uses it — all as
+   read. List it under its smaller chunk's heading (a unit directly under its chunk takes no `--section`):
+   ```bash
+   shed vault-add --type specs --topic <chunk> --section '<smaller chunk heading>' --slug <slug> --hook '<hook from the Map>' \
+     --body "$(cat <<'EOF'
+   <The unit as built. One concept.>
+   EOF
+   )"
+   ```
+3. **Findings as you go.** When a file shows something that deserves a note of its own — a gotcha, a
+   non-obvious pattern or an API quirk (`knowledge/`), an external endpoint, service or credential name
+   (`reference/`) — add it under `## Findings` at once: `- [ ] knowledge/<slug> — <hook>`.
+4. **Run `shed vault-scan` after each note.** It ticks the unit (a box is ticked only when its note exists) and
+   names the next one under *Continue with*.
+
+**Subagents.** On a large repo, hand chunks to subagents — **at most one per chunk at a time**, so each index
+note has one writer. Give each its chunk's part of the document and this step's rules; it writes the chunk's
+notes with `shed vault-add` and reports the findings it noticed. Only you, the main agent, edit `scan.md` and
+run `shed vault-scan`: add a subagent's findings to the document as soon as its report arrives. A subagent that
+runs out of context is replaced by a new one, which reads the document and resumes at its chunk's first
+unchecked unit.
+
+### 8.6 Findings, hub, finish
+
+1. Write each finding with `shed vault-add` (`knowledge` also needs `--tag gotcha|pattern|api-quirk`); the next
+   `shed vault-scan` ticks it.
+2. Fill the hub from the Overview and the Map — Key Paths are each chunk's and smaller chunk's main folder or
+   entry file:
+   ```bash
+   shed vault-hub --summary '<one paragraph>' --stack '<tech · tech · tech>' \
+     --key-path '<path>=<purpose>' --key-path '<path>=<purpose>'
+   ```
+3. Run `shed vault-scan --finish`. It is refused until every file is accounted for and every unit, index note
+   and finding has its note; then it records the commit the notes describe.
+
+**Never written by the scan:** `decisions/` (the "why" behind a choice isn't in code — ask the human later),
+`plans/` (future intent — only the human knows), `preferences/` (a convention is a rule the human sets — a
+pattern visible in code isn't one — and conventions already in the repo's `CLAUDE.md`/`AGENTS.md` are loaded
+from there, not mirrored), `graphify-auto/` (machine-generated).
+
+### 8.7 Re-scan
+
+When the project already has `scan.md` and the code has changed since:
+
+1. Run `shed vault-scan`. *Changed since the scan commit* lists the units whose files changed in commits since
+   the recorded one; *Not covered* lists files no unit owns yet.
+2. For each changed unit, read its files again and update its note in place (edit the note file; rewrite its
+   hook in the index note when it no longer fits). Give new files a unit and a note, slice a unit that grew too
+   large, and for a unit whose files are gone, remove its line, its note and its index line.
+3. Run `shed vault-scan --finish` to record the new commit.
+
+A project scanned before setup 2.2.0 has no scan document: start one (8.1). Its existing spec notes can stand
+for units — put the existing slug on the unit line, and its box is ticked from that note.
 
 ### Anti-hallucination rules (hard)
 
 - Only write what you actually read in the files — no filling gaps, no "probably", no "likely"
 - No reconstructed reasoning — if you see a decision in code but not the reason, don't invent a rationale
 - No inferred API behavior — only what was directly observed
-- No vague notes — skip anything that doesn't pass the three-test bar
-- When uncertain, omit — a missing note is recoverable, a wrong note misleads every future agent
+- When a file's purpose cannot be read from it, the unit note says so instead of guessing
+- When uncertain, omit — a missing sentence is recoverable, a wrong one misleads every future agent
 
-### Three-test bar
+### The bar for findings
 
-A note must pass ALL three before being written:
+Every unit gets its spec note. A **finding** (`knowledge/`, `reference/`) must pass all three tests before it
+is written:
 1. Read from actual files in this scan — not assumed or inferred
 2. Would cost real effort to re-derive
 3. A future agent would actually need it
 
 ### Note format
 
-Each note is a slug (2–4 kebab-case words), a title, a **hook** — one line, under ~30 words, stating what the
-note answers — and a body holding one concept. You write only those; the tool writes the rest:
-
-```bash
-shed vault-add --type <type> --slug <slug> --hook '<what the note answers>' --title '<Title>' \
-  --body "$(cat <<'EOF'
-<The knowledge — concise. One concept.>
-EOF
-)"
-```
-
-`<type>` is `specs`, `knowledge` or `reference` here (`knowledge` also needs `--tag gotcha|pattern|api-quirk`).
-The tool creates `<VAULT>/<type>/<slug>.md` with its frontmatter (tag, project, date, current `format_version`),
-`# Title` and `See also: [[<PROJECT>]]`, and adds `- [[slug]] — hook` under the matching hub subsection.
-
-If one area grows past ~5 related notes, group it under `specs/<topic>/` with an index note (FORMAT.md →
-*Topic Grouping*; `decisions/` and `plans/` may nest the same way): add `<topic>-00-index` first with
-`--topic <topic>`, then each part with the same `--topic`; parts are routed from the index, so the hub carries
-one line for the whole topic.
-
-### Confirm before saving
-
-Before writing any file, present the full proposed list to the user:
-- Each candidate note: slug, type folder, one-line summary of what it captures
-- The proposed hub fills: exact text for summary, stack, Key Paths
-- Anything deliberately skipped, and why
-
-**Wait for explicit user approval before creating or editing any file.** (`shed vault-add … --dry-run` previews a
-note without writing it.)
-
-After approval: write each note with `shed vault-add`, then fill the hub's summary paragraph, `**Stack:**` line and
-`## Key Paths` table by editing `<VAULT>/<PROJECT>.md` directly — replacing the two placeholders Step 4 left.
+Each note is a slug (kebab-case), a title, a **hook** — one line, under ~30 words, stating what the note
+answers — and a body holding one concept. You write only those; `shed vault-add` creates
+`<VAULT>/<type>/[<topic>/]<slug>.md` with its frontmatter (tag, project, date, current `format_version`),
+`# Title` and its `See also:` line, and adds `- [[slug]] — hook` to the hub, or to the topic's index note under
+the `--section` heading. On PowerShell (no heredoc), or whenever a file is easier, put the body in a file and
+pass `--body-file <file>`; `--dry-run` previews a note without writing it.
 
 ## Step 9 — Verify
 
 ```bash
 shed vault-status --project <PROJECT>   # wiring: versions, graph built, hook exports, export fresh — expect no "!" lines
 shed vault-check --project <PROJECT>    # notes: frontmatter, links, hub routing, placeholders — expect 0 errors
+shed vault-scan --project <PROJECT>     # the scan: every file accounted for, every note written — expect "complete"
 ```
 
 Then prove the hook end to end — make a trivial commit and read the rebuild log (the hook runs in the
@@ -531,8 +604,9 @@ Expect both lines in the log:
 > 4. Manual fallback: `cd <REPO> && graphify update . && graphify export obsidian --dir "<VAULT>/graphify-auto/"`.
 
 Then report back to the user: anything the *Bootstrap* installed or created on this machine (and the
-in-app click left for them, if the vault was created or the app installed), each note created (path +
-one-line hook), hub fields filled, and anything skipped.
+in-app click left for them, if the vault was created or the app installed), the scan's totals (chunks, units,
+files covered and skipped, findings), each note created (path + one-line hook), hub fields filled, and anything
+skipped.
 
 ---
 
@@ -543,6 +617,7 @@ one-line hook), hub fields filled, and anything skipped.
 - **Is the setup healthy?** `shed vault-status` (versions, hooks, graph export, linked skills) and `shed vault-check` (notes: frontmatter, links, hub routing). Both are read-only.
 - **After `git pull` (teammate's changes):** run `graphify update .` (0 tokens, AST-only) to resync the graph. The hook only fires on commit/checkout — a fast-forward pull updates code but not the graph, so it (and its vault export) stay behind until your next commit or a manual `update`.
 - **After editing docs (`.md`):** run `/graphify` again (code is automatic; doc concepts aren't).
+- **After big code changes:** ask `/obsidian-setup` to re-scan (Step 8 → *8.7 Re-scan*). `shed vault-scan` lists the units whose files changed since the scan, and the files no unit covers yet.
 - **Never** edit `graphify-auto/` manually — it's overwritten every commit. Annotate only inside `<!-- @user -->…<!-- /@user -->` sentinels.
 - **Adding a new note type / folder to the vault format**: invoke the `obsidian-format-update` skill — it lists every standard doc and file that must change, the version-bumping protocol, and what NOT to touch.
 - **Bringing existing projects up to date after a format/setup bump**: type **`/obsidian-migrate-projects`** — it scans every project hub, skips those already current, and applies hub-only bumps for MINOR changes vs full note migration for MAJOR changes, updating both `format_version` + `setup_version` in one pass.

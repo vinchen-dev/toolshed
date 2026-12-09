@@ -6,8 +6,27 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-09
+
 ### Added
-- `vault-setup` (core/vault): sets up the vault side of a machine, each piece only when it is missing: the vault
+- Optional features: every tool group can be switched on or off per machine. `shed features` lists the ten
+  features and whether each is on; `shed features on|off <feature>...` switches them (a feature brings the ones
+  it needs: lark and autorunner bring sls) and `shed features uninstall <feature>...` also removes what the shed
+  set up for it (its MCP server in Claude Code and Codex, its skill links, its event hooks, and with
+  `--remove jobs` its scheduled jobs; never its own data). The choice is kept in `~/.config/shed/features.toml`;
+  a machine without one gets the starter set (git, dev, database, research, vault, agents). A switched-off
+  feature's tools leave `shed list` and are refused by `shed <tool>`, its jobs are skipped, its dashboard pages
+  hide, and its MCP server offers no tools.
+- Dashboard: the Setup tab has a Features section with a switch per feature that takes effect at once, and
+  switching off a feature that is still installed opens a pop-up whose button uninstalls it in Terminal.
+- Dashboard: a Setup tab (`/setup`) that shows what this machine has installed and wired, read-only, with the
+  command that fixes each gap: the global shed, uv, Chromium for the global shed and the repo venv, cloudflared,
+  Claude Code and Codex with the shed's MCP servers and skills, the agent event hooks, and whether the dashboard
+  agent survives a reboot; the vault adds its pieces and a table of the vault projects with their wiring and
+  codebase scan progress. Its **Set up this machine** button opens Terminal on a script that runs `uv run shed
+  update`, the `sudo chown` that makes the dashboard agent permanent (only when needed) and `shed start`. It answers
+  this machine only. A tool adds rows of its own with a `setup.py`.
+- `vault-setup` (vault): sets up the vault side of a machine, each piece only when it is missing: the vault
   folder at the resolved path, Graphify (`uv tool install graphifyy`) and its `/graphify` skill for Claude Code
   and Codex, the Knowledge Graph and Vault Recall directives in `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`
   (a Vault Recall that names `ovault` is replaced; the old file is kept as `.bak`), and the Obsidian app on a Mac
@@ -19,7 +38,7 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
   apart). `agent-watch` asks for 15 seconds while a session has waited on you for under ten minutes, so the
   Agents page drops "needs-input" within about 20 seconds of your answer instead of at the next event or the
   five-minute scan (up to ten minutes today). A longer wait is left to the scan.
-- `core/vault` (new group under core, so on every device; MCP server `tool-shed-vault`): the Obsidian vault's own
+- `vault` (a new feature, in the starter set; MCP server `tool-shed-vault`): the Obsidian vault's own
   tooling moved into the shed
   from the graphsidian repo, and the `ovault` command is retired. Nine new tools: `vault-projects` (where the
   vault is and what it holds), `vault-open` (print one note), `vault-add` (create a note and its hub line; body
@@ -32,12 +51,61 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 - `docs/vault/`: the vault's standard docs (FORMAT 2.9.1, the version registry, the setup runbook 2.1.0, the
   setup prompt, the overview, the starting `Home.md`), rewritten for the `shed` commands. The runbook has a
   section for moving a machine off `ovault`. Setup 2.1.0: `shed update` covers the vault bootstrap.
-- Six skills in `skills/core/vault/`: `obsidian-setup`, `obsidian-audit`, `obsidian-recall`, `obsidian-format-update`,
+- Six skills in `skills/vault/`: `obsidian-setup`, `obsidian-audit`, `obsidian-recall`, `obsidian-format-update`,
   `obsidian-migrate-projects` and `obsidian-maintenance`, linked by `shed skills link` like the others. A machine
   that still has the copies `ovault skills sync` made must move those six folders aside first.
+- `vault-scan` (vault): the codebase scan's working document, `Projects/<project>/scan.md`. `--start` writes it
+  from the repo's file list (tracked and untracked files, minus `.gitignore` and `.graphifyignore`); each run
+  checks the document's map of chunks and units against the code, reports files no unit covers, files in two
+  places, paths that match nothing and units too large for one note, ticks the units and findings whose notes
+  exist, and writes its Inventory and Coverage into the document. `--finish` records the commit the notes
+  describe; later runs list the units whose files changed since.
+- `vault-hub` (vault): sets an existing hub's summary paragraph, stack line and Key Paths table
+  (`--key-path 'path=purpose'`, repeatable), leaving its router alone.
+- `lark-inbox` (lark): lists the messages that mention you in the Lark groups you are in (who, where and
+  when, no message text), read as the signed-in owner. With `--notify`, from a job that runs every minute, the
+  personal bot posts a mention alert to the default chat on the send list for each new mention, once: one
+  message each for up to three, ten to a message beyond that. The first run announces nothing that is already
+  there, a message Lark refuses to show is read again by the next run before it is announced as one that
+  could not be read, and a missing or ended Lark sign-in is said once in the default chat. Spec:
+  `docs/specs/mention-alerts.md`.
+- `lark-requests` (lark): requests to the personal bot from Lark. Forward a message to the default chat and
+  mention the bot there; with `--work`, from a job that runs every minute in a project folder, the tool starts
+  one read-only Claude Code session for the request (file reading and the shed's read-only tools, no shell
+  and no edits) and posts its findings to the default chat, with the line that continues the session. One
+  investigation at a time, a time limit (`--minutes`), a spending limit (`--budget`) and at most 20 a day;
+  `--check` shows whether a session can start from where the scheduler runs. Spec:
+  `docs/specs/bot-requests.md`.
 
 ### Changed
-- `vault-recall` 0.2.0 moved from the `agent` group to `core/vault` and now ranks the way `ovault recall` did: parts
+- **Breaking:** the tools are regrouped into ten flat feature folders (`tools/<feature>/`, each with a
+  `feature.toml`): git, dev, database, research, vault (with graph-query), agents, sls, lark, meegle and
+  autorunner; skills moved with them. The `core`, `SN` and `agent` groups are gone, and no tool's name, inputs
+  or results changed.
+- **Breaking:** each feature is served as its own MCP server, `tool-shed-<feature>`; the bare `tool-shed` name is
+  retired. `shed update` registers the switched-on features and removes the registrations of groups that no
+  longer exist (`tool-shed`, `tool-shed-sn`, `tool-shed-agent`, and any still serving an old folder), and leaves a
+  switched-off feature's registrations, skill links and hooks alone. Switch the work features on
+  (`shed features on sls lark meegle autorunner`) before the first `shed update` on a machine that uses them.
+- `shed new` takes `<feature>/<name>` and refuses a tool outside an existing feature.
+- `jobs-status` 0.2.0: each job's summary has `off_feature` (the switched-off feature its tool belongs to, or
+  null), and `next_due` is null while that feature is off. `shed cron --json` and the dashboard's `/api/jobs`
+  carry the same field.
+- `lark-app-access` 0.3.0: `--user` runs two more probes as the owner, reading one message by its id
+  (`user-read-message`) and one group's member list (`user-members`).
+- `lark-login` asks for one more permission by default, `im:chat.members:read`, which `lark-inbox` uses to name
+  who mentioned you. Enable it on the personal bot and publish a version before signing in again, or Lark's page
+  shows error 20027.
+- `vault-add` 0.2.0: `--section <heading>` lists a topic part under that heading of the topic's index note.
+- `product-search` 0.2.0: listings no longer carry a `shop` field. Neither marketplace page gives a shop name, so
+  it was always empty; the description and the product-research skill no longer promise one.
+- `vault-check` accepts `scan.md` beside a project's hub, and no longer flags a long index note as oversize: an
+  index is a router like the hub.
+- Vault docs: FORMAT 2.10.0 adds the scan document and index notes that group parts under headings; setup 2.2.0
+  rewrites Step 8 as a systematic, resumable scan: write the document first, slice the repo into 1–3 chunks
+  and on down to units, have the map approved, write one spec note per unit, fill the hub with `vault-hub`,
+  then `vault-scan --finish`. `obsidian-setup` and `obsidian-maintenance` follow it.
+- `vault-recall` 0.2.0 moved from the `agent` group to the `vault` feature and now ranks the way `ovault recall` did: parts
   behind an index note are found, a lone common word no longer drags in noise, and `--all` searches every
   project. `--open` is gone (use `vault-open --slug`), the result is `{query, type, results}` with one entry per
   project, and from a folder that maps to no project it searches all of them instead of assuming the folder's
@@ -47,6 +115,25 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
   activity instead of by state and name. A subagent or command leaves its session's block as soon as it is over:
   done, failed, or a command whose process is gone. A gone command no longer flags its session; its session's
   counts and Recent changes still include it.
+
+### Fixed
+- `vault-setup --dry-run` says what it would do ("would create …", "would add the Knowledge Graph …") instead of
+  the past tense a real run uses.
+- Dashboard: the Run now button and the Tunnels page's forms answer this machine only, through the same check a
+  tool page uses (loopback peer, localhost Host, no forwarding header, the dashboard's own Origin). Before, any
+  website could post them, and so could anyone reaching the dashboard through a tunnel to its own port. The job
+  list, each job page and the Tunnels page can no longer be shown in another site's frame.
+- `sls-login` 0.2.0: `--minutes` stops at 60, the role's own limit; STS refused anything longer, including the
+  240 the tool's own example asked for.
+- `social-search`: with `--cursor`, the first run records every post it fetched, as its description says, so a
+  post it hid as older than `--since` no longer comes back as new on the next run.
+- `browser-fetch --url ... --site <site>` on a site with no login (lazada, threads, duckduckgo, tiktok-trends)
+  reads the page in a throwaway browser with that site's wall checks, instead of failing with "no saved session".
+- Dashboard: agent events (`POST /events/<tool>`) are refused when they come through a tunnel or proxy, or carry
+  another site's Origin; an agent's own hook (from this machine, with no Origin) is answered as before.
+- `sls-login`: with no `--minutes`, the length the sign-in offers is also held to the role's 60 minutes, so a
+  sign-in that offers more no longer asks STS for a length it refuses.
+- `lark-attachments` closes its Lark client when it is done, as the other Lark tools do.
 
 ## [0.11.1] - 2026-12-02
 
@@ -305,13 +392,18 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 |---|---|---|
 | api-call, git-context, log-watch, sls-logs, sls-csv, lark-approval, lark-attachments, lark-doc, lark-files | 0.1.0 | first version |
 | bdo-incidents | 0.2.0 | session state in the result |
-| browser-fetch, product-search, social-search | 0.1.0 | first version |
+| browser-fetch, social-search | 0.1.0 | first version |
+| product-search | 0.2.0 | no `shop` field (0.1.0 was the first version) |
 | lark-bitable, mongo-query, mongo-index-diff, redis-get, session-stats, transcript-digest, graph-query, deployed-version, branch-diff, version-stamp, npm-deps-check, meegle-search, meegle-item | 0.1.0 | first version |
 | error-trace | 0.1.0 | first version |
 | agent-watch | 0.2.0 | `started` on each session (0.1.0 was the first version) |
-| sls-login | 0.1.0 | first version |
-| lark-app-access | 0.2.0 | `--user`, `--group` and `--private-group` (0.1.0 was the first version) |
+| sls-login | 0.2.0 | `--minutes` at most 60 (0.1.0 was the first version) |
+| lark-app-access | 0.3.0 | the `user-read-message` and `user-members` probes under `--user` (0.2.0 added `--user`, `--group` and `--private-group`; 0.1.0 was the first version) |
 | lark-login | 0.1.0 | first version |
 | lark-send | 0.1.0 | first version |
+| lark-inbox | 0.1.0 | first version |
+| lark-requests | 0.1.0 | first version |
+| jobs-status | 0.2.0 | `off_feature` on each job (0.1.0 was the first version) |
 | vault-recall | 0.2.0 | moved to `core/vault`; `--open` removed, `--all` added, result per project (0.1.0 was the first version) |
-| vault-projects, vault-open, vault-add, vault-mark, vault-init, vault-bump, vault-check, vault-status, vault-hook, vault-setup | 0.1.0 | first version |
+| vault-projects, vault-open, vault-mark, vault-init, vault-bump, vault-check, vault-status, vault-hook, vault-setup, vault-scan, vault-hub | 0.1.0 | first version |
+| vault-add | 0.2.0 | `--section` (0.1.0 was the first version) |

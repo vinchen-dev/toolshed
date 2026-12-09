@@ -1,11 +1,11 @@
 ---
 tags:
   - meta
-format_version: "2.9.1"
-updated: 2026-12-02
+format_version: "2.10.0"
+updated: 2026-12-03
 ---
 
-# Project Format — v2.9.1
+# Project Format — v2.10.0
 
 The **single source of truth** for how every project is structured in the vault. It ships with tool-shed (`docs/vault/`), not inside the vault, and the `/obsidian-audit` skill and the `shed vault-*` tools follow it. Change the format here, bump the version, log it in the [Changelog](#changelog), then migrate existing projects (see [Migrating](#migrating)).
 
@@ -24,13 +24,14 @@ The whole layout exists to let an agent recall knowledge **without exploring** �
 
 This costs ~1 hub + 1 note per recall regardless of how big the project gets. The rules below (a hooks-only hub, short high-signal hooks, atomic notes) are what keep that true.
 
-**The tools do this for you.** The shed's vault tools (the `core/vault` group of tool-shed) run the protocol in two calls: `shed vault-recall --query "<keywords>"` reads the hub (and every `…-00-index` it routes) and returns only the hooks that match, ranked; `shed vault-open --slug <slug>` returns the one note. Use them instead of reading the hub file yourself — the agent then pays for a handful of hooks, not the whole router. For the *before placing files* check, `shed vault-recall --type preferences` lists the repo's conventions. The same group writes notes in this format (`shed vault-add`, `shed vault-mark`, `shed vault-init`) and lints a project against the rules below (`shed vault-check`). The four steps above are what they do, and the fallback when the shed is unavailable.
+**The tools do this for you.** The shed's vault tools (the `vault` feature of tool-shed) run the protocol in two calls: `shed vault-recall --query "<keywords>"` reads the hub (and every `…-00-index` it routes) and returns only the hooks that match, ranked; `shed vault-open --slug <slug>` returns the one note. Use them instead of reading the hub file yourself — the agent then pays for a handful of hooks, not the whole router. For the *before placing files* check, `shed vault-recall --type preferences` lists the repo's conventions. The same group writes notes in this format (`shed vault-add`, `shed vault-mark`, `shed vault-init`) and lints a project against the rules below (`shed vault-check`). The four steps above are what they do, and the fallback when the shed is unavailable.
 
 ## Folder Layout
 
 ```
 Projects/<project>/
   <project>.md          # hub — the only entry point; overview + index by type
+  scan.md               # the codebase scan's working document — not a note (see Scan Document)
   specs/                # how features/system work AS BUILT (behavior reference)
     <slug>.md
     <topic>/            # multi-part feature → topic subfolder (see Multi-Part)
@@ -101,6 +102,8 @@ When capturing something made of many parts — report sections, API endpoints, 
 
 Read the index first, then open only the part you need.
 
+An index may group its parts under headings — for example the smaller chunks a codebase scan sliced a topic into (see [Scan Document](#scan-document--projectscanmd)). Topic folders still nest one level; the headings carry any deeper grouping. `shed vault-add --topic <topic> --section <heading>` lists a part under one of them.
+
 **Filename ordering** (so a human can browse the folder top-to-bottom):
 - Ordered parts get a zero-padded numeric prefix: `<topic>-00-index.md`, then `<topic>-01-<part>.md … <topic>-NN-<part>.md` in order.
 - Cross-cutting/supporting notes stay **unnumbered** (`<topic>-<name>.md`) so they group after the numbered parts.
@@ -108,6 +111,22 @@ Read the index first, then open only the part you need.
 
 > [!example] Pattern in practice
 > `specs/audit-report/`: `audit-00-index` → `audit-01-risk … audit-13-unliquidated-advances` → unnumbered `audit-risk-floor`, `audit-report-modes` (shared rules). The completeness *decision* lives in `decisions/audit-completeness-fail-rule.md`, linked from the spec — not in the spec folder.
+
+## Scan Document — `<project>/scan.md`
+
+The working document of the codebase scan that `/obsidian-setup` runs (setup runbook, Step 8). It is written **first**, before any note, and kept current while the scan runs, so an agent that loses its context, a subagent or a later session continues from it instead of from memory. It is **not a note**: the hub does not route it, recall never reads it, and it has no `format_version`. `shed vault-scan` creates it (`--start`), checks it against the repo's files, and records the commit the notes describe (`--finish`).
+
+| Section | Written by | Holds |
+|---|---|---|
+| frontmatter | the tool | `project`, `repo`, `commit` (what the notes describe), `started`, `checked` |
+| `## Overview` | the agent | what the whole codebase is and does — written before the Map |
+| `## Map` | the agent (the tool ticks the boxes) | the repo sliced into 1–3 chunks (`### <chunk> — …`), each sliced further (`####`–`######`) until every unit is one concept one note can describe |
+| `## Skipped` | the agent | `` - `path` — why `` for each file or folder that gets no note |
+| `## Findings` | the agent (the tool ticks the boxes) | `- [ ] <type>/<slug> — <hook>` for each note to write outside the Map, added the moment it is noticed |
+| `## Inventory` | the tool | the repo's files by folder, with file and line counts |
+| `## Coverage` | the tool | progress, where to continue, and every problem: uncovered files, files in two places, paths that match nothing, units too large for one note, chunks without an index, open findings, units changed since `commit` |
+
+A unit line is `` - [ ] <slug> — <hook> · `path` `path/` `` — the slug and hook of its note, then its files: a file, a folder ending in `/`, or a glob whose `*` may cross folders. Each top-level chunk becomes the topic folder `specs/<chunk>/`, with `<chunk>-00-index` routing its units under the smaller chunks' headings. Every file of the repo (tracked, or untracked and not ignored, minus `.graphifyignore`) belongs to exactly one unit or to Skipped. A box is ticked when a note with that slug exists — never by hand.
 
 ## Investigation Notes
 
@@ -308,7 +327,7 @@ See also: [[<project>]]
 
 - **Atomic.** One concept per note. If a note grows two topics, split it. *Exception: investigation notes are intentionally multi-section (see [Investigation Notes](#investigation-notes)) — do not split them.*
 - **Type-foldered.** Every note lives in the type folder matching its purpose (`specs/` `decisions/` `knowledge/` `reference/` `plans/` `investigations/` `preferences/`). Decisions never live inside a spec folder — link them instead. Only `specs/`, `decisions/`, and `plans/` may nest one level (`<topic>/`); `knowledge/`, `reference/`, `investigations/`, and `preferences/` stay flat.
-- **Hub is a router: hooks only, no word budget.** The hub holds one router line per note (or per `…-00-index`) and nothing else — never content. Its length scales with the project: `shed vault-recall` returns only the hooks that match a question, so a long hub costs an agent nothing. What is bounded is each line (next rule). Prose you are tempted to add to the hub belongs in a note or in an index note; grouping a theme under a `…-00-index` is still how the hub stays scannable for a human.
+- **Hub is a router: hooks only, no word budget.** The hub holds one router line per note (or per `…-00-index`) and nothing else — never content. Its length scales with the project: `shed vault-recall` returns only the hooks that match a question, so a long hub costs an agent nothing. What is bounded is each line (next rule). Prose you are tempted to add to the hub belongs in a note or in an index note; grouping a theme under a `…-00-index` is still how the hub stays scannable for a human. An index note is a router too, so it has no word budget either (`shed vault-check` does not size it); its overview prose stays short.
 - **High-signal hooks, one line, ≤ ~30 words.** Every hub entry's hook states what the note *answers* (`[[note]] — <the question/fact it resolves>`), specific enough that an agent picks the right note without opening others. Vague hooks ("misc notes") defeat cheap recall — and so do long ones: a hook is a pointer, not a summary. The detail (dates, counts, how the note grew) lives in the note. When a note is extended, **rewrite** its hook; don't append to it. `shed vault-check` flags hooks over the limit.
 - **Always linked.** Every note has a `See also: [[<project>]]` line and is listed under the matching hub subsection. No orphan notes.
 - **Hub first.** The hub is the only entry point — read it, follow the single relevant `[[wikilink]]`. Never bulk-load a folder. Ignore `_Index_of_*` (auto-generated).
@@ -336,6 +355,12 @@ When this file's version changes:
 4. A project is fully migrated when its hub and all notes match the current version.
 
 ## Changelog
+
+### 2.10.0 — 2026-12-03
+- **Added the scan document, `<project>/scan.md`.** The codebase scan's working document — Overview, a Map of chunks and units with their files, Skipped, Findings, and the tool-written Inventory and Coverage — sits beside the hub. It is not a note; `shed vault-scan` writes and checks it. See [Scan Document](#scan-document--projectscanmd).
+- **An index note may group its parts under headings**, which is where a scan's smaller chunks go; topic folders still nest one level only. `shed vault-add --section` lists a part under a heading.
+- **An index note has no word budget**, like the hub: it holds one router line per part, and recall returns only the matching ones. `shed vault-check` no longer flags a long index as oversize.
+- Additive — MINOR. No note becomes invalid.
 
 ### 2.9.1 — 2026-12-02
 - **The tools that follow this format are now the shed's.** *AI Agent Access* and *Rules* name `shed vault-recall`, `shed vault-open`, `shed vault-add`, `shed vault-mark`, `shed vault-init` and `shed vault-check` in place of the `ovault` commands, and this file now ships with tool-shed (`docs/vault/`) instead of living in the vault.

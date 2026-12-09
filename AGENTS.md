@@ -16,26 +16,28 @@ Design decisions and their reasons: `docs/DESIGN.md`. Usage and conventions: `RE
 
 - `uv run pytest` tests, `uv run pyright` types, `uv run ruff check . && uv run ruff format .` lint/format. All three must pass before staging.
 - `uv run shed <args>` runs the CLI from this folder (`shed` once installed with `uv tool install --editable .`).
-- `uv run shed new [<group>/]<kebab-name>` scaffolds `tools/<group>/<name>/` from `tools/_template/`. Group folders (`core`, `core/database`, `SN`, `SN/lark`, `SN/autorunner`, `agent`, `research`) are what `shed mcp --group` serves; a tool name must be unique across the tree.
+- `uv run shed new <feature>/<kebab-name>` scaffolds `tools/<feature>/<name>/` from `tools/_template/` inside an existing feature. Every tool sits in one of ten flat feature folders (`git`, `dev`, `database`, `research`, `vault`, `agents`, `sls`, `lark`, `meegle`, `autorunner`), each with a `feature.toml` (title, description, `starter`, `needs`); a feature is what `shed mcp --group` serves (the CLI and JSON still call it a group), and a tool name must be unique across the tree.
 - `uv add <package>` adds a dependency; commit `uv.lock`.
-- `uv run shed skills link [--group <folder>]` symlinks every skill (or one folder's) into `~/.claude/skills`; `uv run shed skills` lists them. Skills sit in the same group folders as their tools.
+- `uv run shed skills link [--group <feature>]` symlinks every skill (or one feature's) into `~/.claude/skills`; `uv run shed skills` lists them. Skills sit in `skills/<feature>/`, beside their tools' feature.
+- `shed features` lists the features and whether each is on for this machine; `shed features on|off <feature>...` switches them and `shed features uninstall <feature>...` also removes what the shed set up for one. The choice is kept in `~/.config/shed/features.toml` (`SHED_FEATURES_FILE` overrides it; host tests point it at a temp file); without one the starter set is on (git, dev, database, research, vault, agents). A switched-off feature's tools are hidden from `shed list` and refused by `shed <tool>`.
 - `shed start` (re)starts the launchd agent that runs the dashboard and scheduler; run it after every `shed update`, because the running dashboard keeps the code it started with.
 - `shed cron` / `shed runs <job> --json` / `shed ui`: scheduled jobs from `~/.config/shed/cron.toml`, their recorded results, and the localhost dashboard. Set `SHED_CRON_FILE` and `SHED_STATE_DIR` to keep tests away from the real files (`SHED_BROWSER_DIR` does the same for the research group's browser profiles). Over MCP the same records are the `jobs-status`, `job-runs`, `job-result` and `job-run` tools (`src/shed/job_tools.py`).
-- `shed mcp --group <folder>` serves only the tools directly inside that `tools/` folder (repeatable; `jobs` is the reserved name for the job tools); `shed mcp groups` prints them. `shed update` registers every group present on the machine (plus `jobs`) in Claude Code at user scope and in Codex, after reinstalling the global `shed`, installing Chromium and linking skills; rerun it after a pull or `uv add`.
+- `shed mcp --group <feature>` serves only that feature's tools (repeatable; `jobs` is the reserved name for the job tools); `shed mcp groups` prints them and marks the ones switched off. `shed update` registers every switched-on feature (plus `jobs`) as `tool-shed-<feature>` in Claude Code at user scope and in Codex, after reinstalling the global `shed`, installing Chromium and linking the switched-on features' skills, and removes registrations of groups that no longer exist; rerun it after a pull or `uv add`, and after switching features.
 
 ## Adding or changing a tool
 
-1. Scaffold with `shed new <group>/<name>`, then edit `tools/<group>/<name>/tool.py`.
+1. Scaffold with `shed new <feature>/<name>`, then edit `tools/<feature>/<name>/tool.py`.
 2. `TOOL = Tool(...)` with `name` equal to the folder name and a description that says what it does and when to use it.
 3. Every `Input` field gets a `description`. Allowed types: str, int, float, bool, Literal of str, str Enum, lists of those, optionally `| None`.
 4. `run(params, ctx)` returns data (pydantic models are ideal). It never prints; progress goes through `ctx.log()`.
 5. Add or update `test_tool.py` beside it, loading the tool with `shed.registry.load_tool`.
 6. Optional: `view.py` with `TITLE` and `view(job, runs, now, query) -> str` (HTML body) gives every job of that tool its own dashboard page at `/view/<job>`, linked from the nav. `agent-watch` and `bdo-incidents` have one.
 7. Optional: `page.py` with `TITLE`, `page(query) -> str` and `submit(form) -> str` gives the tool a dashboard page of its own at `/page/<tool>`, linked from the nav, that needs no job and can save a setting. The dashboard serves it to this machine only. `lark-send` has one.
+8. Optional: `setup.py` with `sections() -> list[SetupSection]` (rows are `SetupRow`, both from `shed`) adds the tool's setup state to the dashboard's Setup tab: a name, a state (`ok`, `attention`, `missing`, `absent`), a short label, detail cells and the command that fixes it. It is read-only; a raised error shows as one failed row. `vault-status` has one.
 
 ## Adding or changing a skill
 
-1. `skills/<group>/<name>/SKILL.md` (same group folder as the tool it describes), frontmatter `name` equal to the folder, `description` listing the trigger phrases.
+1. `skills/<feature>/<name>/SKILL.md` (same feature as the tool it describes), frontmatter `name` equal to the folder, `description` listing the trigger phrases.
 2. Prose only: when to run which tool, with which flags, and how to report. Code the skill needs becomes a tool it calls as `shed <tool>`.
 3. `shed skills link` once per machine; edits are live after that.
 
@@ -45,7 +47,7 @@ Design decisions and their reasons: `docs/DESIGN.md`. Usage and conventions: `RE
 - Raise `ToolError` for expected failures. Resolve paths against `ctx.cwd`.
 - Import heavy SDKs lazily inside `run()` behind a seam function so tests can patch it and `shed list` stays fast.
 - Keep `src/shed/lib/` small. Code only one tool needs stays in that tool's folder.
-- `tools/core/` is on every device; every other group folder is optional and removable per machine. Host code and host tests (`src/`, `tests/`) therefore depend on `core` only, and a tool imports only tools in its own group tree (a parent group counts: `deployed-version` in `SN` uses `sls-logs`). `SHED_SKILLS_DIR` overrides the skills folder for tests.
+- Every feature is optional per machine, and the clone always holds every feature. Host code names no feature (the starter set and the needs live in the manifests), and host tests pin `SHED_FEATURES_FILE` to a temp file so they pass whatever this machine has switched on. A tool loads only tools in its own feature or in a feature its `feature.toml` needs (`lark` and `autorunner` need `sls`); `tests/test_tree.py` checks it. `SHED_SKILLS_DIR` overrides the skills folder for tests.
 - A skill never holds code or copies of a tool's output format; it points at the tool.
 - Changing a convention means updating `docs/DESIGN.md` and the template in the same change.
 - Versioning: the shed's version is the latest `v*` git tag (`shed --version`); release by tagging. Each `TOOL` has a `version`; bump it and add a line under `## [Unreleased]` in `CHANGELOG.md` whenever a tool's inputs or result shape change, and list every user-visible change there.
@@ -53,10 +55,12 @@ Design decisions and their reasons: `docs/DESIGN.md`. Usage and conventions: `RE
 ## Using the shed from an agent
 
 - Discover tools with `shed list --json` (name, description, input schema) and run one with `shed <tool> --flags --json`; results are on stdout, logs on stderr, exit 1 means the tool failed, 2 bad usage. Over MCP the same tools are served by `shed mcp --group <folder>` and registered by `shed update`.
-- Judgment about when to run which tool and how to report lives in `skills/<group>/<name>/SKILL.md`; read the matching one before using a tool it covers (`shed skills` lists them). Claude Code loads them automatically once linked; other agents read the file.
+- Judgment about when to run which tool and how to report lives in `skills/<feature>/<name>/SKILL.md`; read the matching one before using a tool it covers (`shed skills` lists them). Claude Code loads them automatically once linked; other agents read the file.
 - The research tools (`product-search`, `social-search`, `browser-fetch`) are anonymous by default. Platforms that need a login are skipped unless the run has `--use-login`; never add that flag to a scheduled job, never try to sign in on the user's behalf, and when a note says "no saved session" tell the user to run `shed browser-fetch --login <site>` themselves.
 - The SLS tools (`sls-logs`, `error-trace`, `deployed-version`, `bdo-incidents`) need the session `shed sls-login` saves. When one says the SLS sign-in is missing or expired, ask the user to run `shed sls-login` (it opens a browser window where they sign in), then rerun; never add `sls-login` to a scheduled job.
-- The tools that read Lark as the owner (`lark-app-access --user` so far) need the session `shed lark-login` saves. When one says there is no Lark sign-in yet or that the Lark sign-in ended, ask the user to run `shed lark-login` (it opens their own browser, where they approve the sign-in), then rerun; never add `lark-login` to a scheduled job and never try to complete the sign-in on the user's behalf.
+- The tools that read Lark as the owner (`lark-app-access --user`, `lark-inbox`, `lark-requests --work`) need the session `shed lark-login` saves. When one says there is no Lark sign-in yet or that the Lark sign-in ended, ask the user to run `shed lark-login` (it opens their own browser, where they approve the sign-in), then rerun; never add `lark-login` to a scheduled job and never try to complete the sign-in on the user's behalf.
+- `lark-inbox` lists the owner's recent mentions: who, in which group and when, never the message text. Run it plain, or read the `lark-inbox` job's last run. Its `--notify` flag posts mention alerts and belongs to the scheduled job: never pass it yourself.
+- `lark-requests` lists the requests the owner made to the personal bot from Lark and their state, never the message text. Run it plain, or read the `lark-requests` job's last run. Its `--work` flag starts agent sessions and posts their findings, and `--check` starts a session too: both belong to the owner and the scheduled job, so never pass them yourself.
 - `lark-send` is the only way to post a message to Lark, and it only reaches a chat on the owner's send list. Name a destination by its name on the list (`--to`), never by a chat id. Never add a chat to the send list and never edit `~/.config/shed/lark.toml` yourself: when a send is refused because nothing, or not that chat, is on the list, tell the user to open the dashboard's "Lark sending" page.
 - Before pulling live data for a topic a cron job already covers, read `shed runs <job> --last` (or the `job-result` MCP tool).
 

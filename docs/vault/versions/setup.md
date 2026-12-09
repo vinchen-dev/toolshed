@@ -10,6 +10,27 @@ updated: 2026-12-03
 
 Version history for [[graphify-obsidian-setup]]. Registry: [[VERSIONS]].
 
+### 2.2.0 — 2026-12-03
+- **Step 8 is a systematic, resumable scan.** It used to be a reading list written for web servers and a
+  three-test bar per note, with nothing recording what had been read. It now starts by writing the scan
+  document (`shed vault-scan --start` → `<VAULT>/scan.md`), writes the Overview, then slices the repo into
+  1–3 chunks and each chunk further until every unit is one concept one note can describe. Every file
+  belongs to one unit or to Skipped with a reason, and `shed vault-scan` checks this against the repo's real
+  file list. Vince approves the map; then every unit gets a spec note in its chunk's topic folder, listed
+  under its smaller chunk's heading (`shed vault-add --section`), and the box is ticked from the note on
+  disk. Anything worth a knowledge or reference note goes under Findings when it is noticed. Subagents work
+  one chunk each; only the main agent edits the document. `shed vault-scan --finish` records the commit the
+  notes describe.
+- **The hub fields have a tool.** `shed vault-hub` sets the summary, the stack line and the Key Paths table,
+  so Step 8 no longer edits the hub file by hand; Step 4 says so.
+- **Re-scan** runs Step 8 against the existing document: the units whose files changed in commits since
+  the recorded one, and the files no unit covers yet. `/obsidian-maintenance` starts from the same list.
+- **Step 9** also expects `shed vault-scan` to report the scan complete.
+- MINOR: a rewritten step and two new tools; wired projects stay valid.
+- **Per project:** nothing to re-wire. A project scanned under the old Step 8 can be scanned again with
+  `/obsidian-setup` (re-scan); its existing notes stand for units by slug. `shed vault-bump --all` re-stamps
+  the hubs' `setup_version` when convenient.
+
 ### 2.1.0 — 2026-12-03
 - **`shed update` sets up the machine's vault side.** It ends by running the new `shed vault-setup`, which
   creates the vault folder at the resolved path when there is none, installs Graphify and its `/graphify` skill

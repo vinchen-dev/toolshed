@@ -9,7 +9,7 @@ An Obsidian vault that gives Claude Code and Codex persistent memory across sess
 
 Each project gets its own folder with typed notes (specs, decisions, knowledge, investigations). The active agent reads only what it needs per session. At the end of a session, `/obsidian-audit` captures what's worth keeping as atomic notes linked from the project hub.
 
-**Two places, on purpose.** The **vault** is a folder of notes and nothing else (`Projects/`, `Home.md`, Obsidian's own settings); it lives wherever the machine keeps it. Everything that reads, writes and checks it ships with **tool-shed**: the `shed vault-*` tools (`tools/core/vault/`), six skills (`skills/core/vault/`) and the standard docs in this folder. Updating the tooling is a `git pull` of tool-shed and never touches the notes.
+**Two places, on purpose.** The **vault** is a folder of notes and nothing else (`Projects/`, `Home.md`, Obsidian's own settings); it lives wherever the machine keeps it. Everything that reads, writes and checks it ships with **tool-shed**: the `shed vault-*` tools (`tools/vault/`), six skills (`skills/vault/`) and the standard docs in this folder. Updating the tooling is a `git pull` of tool-shed and never touches the notes.
 
 > **New project, in a hurry?** If this machine is already set up, open your agent in the new repo and type **`/obsidian-setup`** — it finds your vault and creates + populates the project's folder for you, no commands to run by hand. First time on this machine? Install an agent ([step 1](#1-install-an-agent--the-only-manual-step)), then paste the prompt from [How to Setup.md](How%20to%20Setup.md) — the agent installs everything else.
 
@@ -146,9 +146,11 @@ One group of tools for every way an agent (or you) touches the vault. Each maps 
 | `shed vault-projects` | Print the vault folder and list the projects |
 | `shed vault-recall --query "<keywords>"` | Rank a project's hub hooks (and the parts behind its index notes) against the keywords; `--type <type>` filters (`--type preferences` lists the repo's conventions), `--all` searches every project |
 | `shed vault-open --slug <slug>` | Print one note |
-| `shed vault-add --type <type> --slug <slug> --hook '…'` | Create a note (body from `--body` or `--body-file`) with stamped frontmatter and add its router line to the hub; `--dry-run` previews |
+| `shed vault-add --type <type> --slug <slug> --hook '…'` | Create a note (body from `--body` or `--body-file`) with stamped frontmatter and add its router line to the hub, or with `--topic` to the topic's index note (`--section <heading>` puts it under that heading); `--dry-run` previews |
 | `shed vault-mark --slug <slug> --state done\|resolved` | Flip a plan or investigation's status and fix its hub marker |
 | `shed vault-init --project <project> --repo <path>` | Scaffold a project: seven type folders + hub (never overwrites); `--create-vault` also makes the vault |
+| `shed vault-hub --summary '…' --stack '…' --key-path 'path=purpose'` | Set an existing hub's summary, stack line and Key Paths table, leaving its router alone |
+| `shed vault-scan` | The codebase scan's document (`scan.md`): `--start` writes it from the repo's file list, each run checks its map of chunks and units against the code and ticks the units whose notes exist, `--finish` records the commit the notes describe |
 | `shed vault-bump` | Stamp hubs with the registry's `format_version` / `setup_version` |
 | `shed vault-check` | Lint hubs and notes against `FORMAT.md` |
 | `shed vault-status` | Version docs, per-project wiring, linked skills, global directives |
@@ -159,11 +161,11 @@ Skills are linked with `shed skills link`, like every other skill of the shed.
 
 ## Skills
 
-Six skills ship **with the shed** (a seventh, `/graphify`, comes from `graphify install`, which the agent runs during setup). They live in `skills/core/vault/` — the source of truth — and `shed skills link` links them into `~/.claude/skills/` (Claude Code); `shed skills link ~/.agents/skills` does the same for Codex. `shed update` links the Claude Code ones for you, and a link needs no refreshing after a pull.
+Six skills ship **with the shed** (a seventh, `/graphify`, comes from `graphify install`, which the agent runs during setup). They live in `skills/vault/` — the source of truth — and `shed skills link` links them into `~/.claude/skills/` (Claude Code); `shed skills link ~/.agents/skills` does the same for Codex. `shed update` links the Claude Code ones for you, and a link needs no refreshing after a pull.
 
 | Skill | Trigger | What it does |
 |---|---|---|
-| `obsidian-setup` | `/obsidian-setup` | Wires Graphify + Obsidian onto the current repo **and** scans the codebase to populate `specs/`, `knowledge/`, `reference/` + the hub — the one-word entry point to per-project setup. Re-run to refresh derived notes after big code changes. |
+| `obsidian-setup` | `/obsidian-setup` | Wires Graphify + Obsidian onto the current repo **and** scans the whole codebase into the vault through a scan document that slices it into chunks and units, every file accounted for — the one-word entry point to per-project setup. An interrupted scan resumes from the document; re-run it to refresh the notes after big code changes. |
 | `obsidian-audit` | `/obsidian-audit` | Persists session knowledge as atomic notes in the vault |
 | `obsidian-recall` | `/obsidian-recall` | Recall / investigation lookup before debugging or deciding |
 | `obsidian-format-update` | invoke by name | Guides `FORMAT.md` changes — every file to update, version-bumping protocol, per-project migration |
@@ -181,8 +183,8 @@ tool-shed/
 │   ├── graphify-obsidian-setup.md   # the setup runbook an agent follows
 │   ├── How to Setup.md              # the one prompt that starts it
 │   └── Home.md                      # the landing page a new vault starts with
-├── skills/core/vault/               # the six obsidian-* skills
-└── tools/core/vault/                # the shed vault-* tools
+├── skills/vault/               # the six obsidian-* skills
+└── tools/vault/                # the shed vault-* tools
 
 ~/Obsidian/Claude/                   # the vault (or wherever SHED_VAULT_DIR points)
 ├── Home.md                          # landing page

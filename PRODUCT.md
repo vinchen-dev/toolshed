@@ -41,7 +41,7 @@ One tool definition serves the CLI, MCP, scheduled runs and the dashboard, and t
 
 ## Evidence on Hand
 
-- Real run records under `~/.local/state/shed/runs/<job>/`; synthetic but shape-accurate fixtures in `tools/bdo-incidents/fixtures/`.
+- Real run records under `~/.local/state/shed/runs/<job>/`; synthetic but shape-accurate fixtures in `tools/autorunner/bdo-incidents/fixtures/`.
 - No customers, prices, benchmarks or testimonials exist and none may be invented; the dashboard shows only recorded data.
 
 ## Product Principles

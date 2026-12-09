@@ -21,18 +21,18 @@ section below.
 
 | Document | Version | Updated | Purpose |
 |----------|---------|---------|---------|
-| [[FORMAT]] | 2.9.1 | 2026-12-02 | Per-project note structure standard — folders, frontmatter, hub, recall protocol |
-| [[graphify-obsidian-setup]] | 2.1.0 | 2026-12-03 | AI procedure to wire graphify + Obsidian onto a project |
+| [[FORMAT]] | 2.10.0 | 2026-12-03 | Per-project note structure standard — folders, frontmatter, hub, recall protocol |
+| [[graphify-obsidian-setup]] | 2.2.0 | 2026-12-03 | AI procedure to wire graphify + Obsidian onto a project |
 
 > [[How to Setup]] is the human-facing mirror of [[graphify-obsidian-setup]] — keep the two in step. It
 > carries no independent version; its frontmatter `mirrors_setup` records which setup `doc_version` it's in
-> step with (currently `2.1.0`). If `mirrors_setup` lags the registry's setup version, the human guide is
+> step with (currently `2.2.0`). If `mirrors_setup` lags the registry's setup version, the human guide is
 > behind the AI template and needs reconciling.
 
 > **`shed vault-status` checks this registry for you.** It compares the two rows above against each doc's own
 > frontmatter, [[How to Setup]]'s `mirrors_setup`, the top entry of both changelogs, and every project hub — and
 > lists whatever disagrees. `shed vault-bump` stamps hubs with the registry's values. The tools themselves
-> (`tools/core/vault/` in tool-shed) are code, versioned in tool-shed's `CHANGELOG.md`; they are not registry rows.
+> (`tools/vault/` in tool-shed) are code, versioned in tool-shed's `CHANGELOG.md`; they are not registry rows.
 
 ## How projects reference these versions
 

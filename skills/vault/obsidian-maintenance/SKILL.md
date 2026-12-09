@@ -52,6 +52,8 @@ shed vault-recall --type knowledge
 
 Read each with `shed vault-open --slug <slug>`.
 
+**When the project has a scan document** (`scan.md` beside the hub, written by `/obsidian-setup`'s scan), sweep the notes most likely to have drifted first: `shed vault-scan` lists, under *Changed since the scan commit*, every unit whose files changed in commits since the scan, with those files, and under *Not covered* the files no unit owns yet. Check those units' notes before the rest. Report uncovered files as a gap the next re-scan fills (`/obsidian-setup`, re-scan); don't write their notes in this sweep. Use `shed vault-scan --dry-run` so the sweep writes nothing.
+
 ## How the sweep works — route each claim by type
 
 The graph is a code-**structure** map (entities + edges), **not a behavior/value oracle**. So route each claim to the tool that can actually settle it — graph-first, reading source only where the graph is blind, and never crawling the repo.

@@ -892,7 +892,7 @@ def test_an_agent_event_through_a_tunnel_or_from_another_site_is_refused(server:
     assert seen == []
     assert ask(f"{base}/events/echo-x", data={}, Origin=base)[0] == 204  # the dashboard's own page may post
     assert post(f"{base}/events/echo-x") == 204  # an agent's hook: local, no Origin
-    assert seen == ["echo-x", "echo-x"]
+    wait_for(lambda: seen == ["echo-x", "echo-x"])  # the 204 goes out before the event is handed on
 
 
 def test_an_agent_event_is_answered_at_once_and_triggers_a_snapshot(

@@ -6,7 +6,8 @@ description: Use when the user wants to find, compare or watch product prices on
 # Product research
 
 `shed product-search` searches Lazada without any account and Shopee with a saved login, and returns listings
-with price, rating, sold count, shop and link. Run it; do not open the sites yourself.
+with price, rating, sold count, location and link (the pages give no shop name). Run it; do not open the sites
+yourself.
 
 ## Which flags
 
@@ -22,7 +23,7 @@ with price, rating, sold count, shop and link. Run it; do not open the sites you
 
 ## How to report
 
-- Lead with the answer: cheapest match, its price, shop and link, then two or three alternatives.
+- Lead with the answer: cheapest match, its price, source and link, then two or three alternatives.
 - Quote prices as they came back (₱, two decimals) and say which source each is from.
 - Mention a skipped or failed source in one line, with the command that fixes it.
 - Treat sold counts and ratings as the site's own numbers; do not infer stock or legitimacy from them.
