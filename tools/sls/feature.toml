@@ -1,0 +1,4 @@
+title = "SLS"
+description = "SN's SLS logs: sign-in, log searches, error traces and deployed versions"
+starter = false
+needs = []

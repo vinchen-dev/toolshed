@@ -21,8 +21,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
-from typing import Any, cast
-from urllib.parse import parse_qs, urlsplit
+from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import parse_qs, quote, urlsplit
 
 from shed import setup_button
 from shed.args import describe_flags
@@ -44,13 +44,13 @@ from shed.cron import (
     run_summary,
 )
 from shed.define import SetupSection
-from shed.lib.errors import ToolError, UsageError
+from shed.features import choice, off_message, off_tools, switch_off, switch_on, unknown_feature
+from shed.lib.errors import ShedError, ToolError, UsageError
 from shed.lib.output import to_json
 from shed.lib.setup_rows import counted
 from shed.registry import (
     SHED_ROOT,
     TOOLS_DIR,
-    group_order,
     list_groups,
     load_all_tools,
     load_tool_module,
@@ -58,6 +58,10 @@ from shed.registry import (
     tool_dirs,
 )
 from shed.tunnels import TunnelManager
+
+if TYPE_CHECKING:
+    from shed.setup_report import FeatureRow, FeaturesReport, Machine
+    from shed.uninstall import Piece
 from shed.version import current as shed_version
 
 DEFAULT_HOST = "127.0.0.1"
@@ -194,6 +198,31 @@ button:active { box-shadow: none; }
 button.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 button.primary:hover { background: var(--accent-strong); }
 button.copy { min-height: 0; padding: 1px 8px; font-size: 11.5px; margin-left: var(--s2); box-shadow: none; }
+button.switch { position: relative; width: 34px; height: 20px; min-height: 0; padding: 0; border: 0; border-radius: 999px;
+                background: var(--muted); box-shadow: none; vertical-align: middle; }
+button.switch::before { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+                        background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); transition: transform .15s; }
+button.switch:hover { background: var(--text); }
+button.switch[aria-checked="true"] { background: var(--accent); }
+button.switch[aria-checked="true"]:hover { background: var(--accent-strong); }
+button.switch[aria-checked="true"]::before { transform: translateX(14px); }
+button.switch:disabled { opacity: .5; cursor: not-allowed; }
+button.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a.button { display: inline-flex; align-items: center; min-height: 28px; padding: 3px 11px; border: 1px solid var(--line-strong);
+           border-radius: 6px; background: var(--surface); color: inherit; font-size: 13px; font-weight: 500; text-decoration: none; }
+.hint { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+.scrim { position: fixed; inset: 0; z-index: 4; background: rgba(24, 24, 27, .45); }
+dialog.popup { position: fixed; inset: 0; z-index: 5; width: min(540px, calc(100% - 32px)); margin: auto; padding: var(--s6);
+               border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-2); }
+.popup form { display: flex; flex-direction: column; gap: var(--s3); }
+.popup h2 { margin: 0; font-size: 16px; }
+.popup p { margin: 0; }
+.popup fieldset { display: flex; flex-direction: column; gap: var(--s1); margin: 0; padding: 0; border: 0; }
+.popup legend { margin-bottom: 6px; color: var(--muted); font-size: 12px; }
+.popup .piece { display: flex; gap: var(--s3); align-items: flex-start; padding: 9px 12px; border: 1px solid var(--line);
+                border-radius: var(--radius); cursor: pointer; }
+.popup .piece small { display: block; color: var(--muted); font-size: 12px; }
+.popup .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); }
 form { display: inline; }
 .seg { display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); vertical-align: middle; margin: 0 var(--s1); }
 .seg > * { padding: 1px 9px; border-radius: 5px; text-decoration: none; color: var(--muted); font-weight: 500; font-size: 12.5px; line-height: 1.5; transition: color .15s; }
@@ -270,6 +299,7 @@ const WATCH_MS = 3000;
 let stamp = document.getElementById('main').dataset.stamp || null;
 function typing() {
   const at = document.activeElement;
+  if (document.querySelector('dialog[open]')) return true;  // keep a pop-up's boxes as the user ticked them
   return !!(at && at.closest('#main') && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName));
 }
 async function refresh() {
@@ -617,13 +647,17 @@ def dashboard(
     cron_file: Path,
     now: datetime,
     views: Mapping[str, str] | None = None,
+    off: Mapping[str, str] | None = None,
 ) -> str:
+    """The Jobs page; `off` maps each tool in a switched-off feature to that feature."""
     cards = []
     for job in jobs:
         latest = store.latest(job.name)
         due = next_due(job, latest)
         last = f"last {ago(latest.started, now)} ({took(latest.duration_ms)})" if latest else "not run yet"
         nxt = f"next {countdown(due, now)}" if job.enabled else "disabled"
+        if feature := (off or {}).get(job.tool):
+            nxt = f"off: feature {esc(feature)} is off &middot; <code>shed features on {esc(feature)}</code>"
         cards.append(
             f'<article class="card"><header><a class="name" href="/jobs/{esc(job.name)}">{esc(job.name)}</a>'
             f"{status_pill(latest, job.name in running)}</header>"
@@ -670,6 +704,7 @@ def job_page(
     now: datetime,
     history: int = 50,
     view_label: str | None = None,
+    off_feature: str | None = None,
 ) -> str:
     latest = store.latest(job.name)
     due = next_due(job, latest)
@@ -680,7 +715,13 @@ def job_page(
         meta.append(
             f'<span title="{when(latest.started)}">last run <b>{ago(latest.started, now)}</b> ({took(latest.duration_ms)})</span>'
         )
-    meta.append(f"<span>next <b>{countdown(due, now)}</b></span>" if job.enabled else pill("off", "disabled"))
+    if off_feature:
+        meta.append(pill("off", f"off: feature {off_feature} is off"))
+        meta.append(f"<span><code>shed features on {esc(off_feature)}</code></span>")
+    else:
+        meta.append(
+            f"<span>next <b>{countdown(due, now)}</b></span>" if job.enabled else pill("off", "disabled")
+        )
     meta.append(run_now_form(job.name))
     parts = [
         f"<h1>{esc(job.name)} {status_pill(latest, running)}</h1>",
@@ -734,12 +775,14 @@ def first_sentence(text: str) -> str:
 def tools_page(tools_dir: Path) -> str:
     from shed.update import server_names  # local: update imports the job tools, which import this module
 
-    tools = {tool.name: tool for tool in load_all_tools(tools_dir)}
-    groups = list_groups(tools_dir)
-    servers = server_names([folder for folder in groups if folder])
+    off = off_tools(tools_dir)
+    switched_off = sorted(set(off.values()))
+    tools = {tool.name: tool for tool in load_all_tools(tools_dir) if tool.name not in off}
+    groups = {folder: names for folder, names in list_groups(tools_dir).items() if folder not in switched_off}
+    servers = server_names(list(groups))
     sections: list[str] = []
     details: list[str] = []
-    for folder in sorted(groups, key=group_order):
+    for folder in sorted(groups):
         index: list[str] = []
         for name in sorted(groups[folder]):
             tool = tools[name]
@@ -748,14 +791,10 @@ def tools_page(tools_dir: Path) -> str:
                 f'<tr><td class="key"><a href="#tool-{esc(name)}">{esc(name)}</a></td>'
                 f"<td>{esc(first_sentence(tool.description))}</td><td>{example}</td></tr>"
             )
-        served = (
-            f"{esc(servers[folder])} · shed mcp --group {esc(folder)}"
-            if folder
-            else "no group folder: only the plain shed mcp serves it"
-        )
+        served = f"{esc(servers[folder])} · shed mcp --group {esc(folder)}"
         count = f"{len(index)} tool{'s' if len(index) != 1 else ''}"
         sections.append(
-            f'<h2 id="group-{esc(folder.replace("/", "-") or "top")}">{esc(folder or "top level")} '
+            f'<h2 id="group-{esc(folder)}">{esc(folder)} '
             f"<small>{served} · {count}</small></h2>"
             '<div class="scroll"><table class="data"><tr><th>tool</th><th>what it does</th><th>example</th></tr>'
             f"{''.join(index)}</table></div>"
@@ -794,9 +833,15 @@ def tools_page(tools_dir: Path) -> str:
     return (
         f"<h1>Tools <small>{len(tools)}</small></h1>"
         '<p class="muted">Every tool is also a CLI command and an MCP tool; the flags are its inputs. '
-        "Tools sit in group folders, and each group is one MCP server that shed update registers. "
+        "Tools sit in feature folders, and each feature is one MCP server that shed update registers. "
         "Click a name for its flags and examples.</p>"
-        f"{''.join(sections)}"
+        + (
+            f'<p class="muted">Switched off on this machine: {esc(", ".join(switched_off))}. '
+            'Switch them on from the <a href="/setup">Setup tab</a>.</p>'
+            if switched_off
+            else ""
+        )
+        + f"{''.join(sections)}"
         f'<h2 class="section">Details</h2>{"".join(details)}'
     )
 
@@ -975,7 +1020,13 @@ _SETUP_LEGEND = (
 )
 _BACKTICKS = re.compile(r"`([^`]+)`")
 SETUP_BUTTON_NOTE = (
-    "opens Terminal and runs `uv run shed update`, the one sudo step if it is needed, then `shed start`"
+    "opens Terminal and runs `uv run shed update`, the one sudo step if it is needed, then `shed start`, "
+    "so Claude Code and Codex pick up the switches below"
+)
+FEATURES_NOTE = "a switch takes effect as you flip it; Claude Code and Codex pick it up when you press Set up this machine"
+UNINSTALL_BODY = (
+    "Its tools, scheduled jobs and MCP server have stopped, and the rest stays installed, so switching it back on "
+    "brings everything back at once. Uninstall removes what it set up on this machine."
 )
 
 
@@ -1027,12 +1078,99 @@ def _setup_table(section: SetupSection) -> str:
     return f'<div class="scroll"><table class="data"><tr>{head}</tr>{"".join(rows)}</table></div>'
 
 
-def setup_page(
-    sections: Sequence[SetupSection], now: datetime, notice: tuple[str, bool] | None = None
-) -> tuple[str, str]:
-    """(body, strip) of the Setup tab: one table per section, each problem with the command that fixes it.
+def _feature_switch(row: FeatureRow) -> str:
+    """A switch that posts the feature's new state the moment it is pressed."""
+    action = "off" if row.on else "on"
+    return (
+        f'<form method="post" action="/setup/feature"><input type="hidden" name="name" value="{esc(row.name)}">'
+        f'<button type="submit" class="switch" role="switch" aria-checked="{str(row.on).lower()}" '
+        f'aria-label="Switch {esc(row.name)} {action}" name="state" value="{action}"'
+        f"{' disabled' if row.locked else ''}></button></form>"
+    )
 
-    ``notice`` is the setup button's last answer and whether it was an error, shown once.
+
+def _feature_state(row: FeatureRow) -> str:
+    from shed.uninstall import summary  # local: uninstall imports shed.update, which imports this module
+
+    hints = [f"needed by {', '.join(row.needed_by)}"] if row.locked else []
+    if row.unregistered:
+        hints.append("Claude Code and Codex get it at Set up this machine")
+    if not row.on and row.installed:
+        hints.append(f"still installed: {summary(row.installed)} · `shed features uninstall {row.name}`")
+    state = pill("ok", "on") if row.on else pill("off", "off")
+    return state + "".join(f'<span class="hint">{_setup_text(hint)}</span>' for hint in hints)
+
+
+def _features_table(report: FeaturesReport) -> str:
+    head = (
+        '<tr><th><span class="muted">on</span></th><th>feature</th><th>state</th><th>tools</th>'
+        "<th>what it is for</th><th>needs</th><th>fix</th></tr>"
+    )
+    rows = []
+    for row in report.rows:
+        needs = esc(", ".join(row.needs)) if row.needs else '<span class="muted">-</span>'
+        fix = _setup_fix("" if row.on else f"shed features on {row.name}")
+        rows.append(
+            f'<tr><td>{_feature_switch(row)}</td><td class="key">{esc(row.name)}</td><td>{_feature_state(row)}</td>'
+            f'<td class="num">{row.tools}</td><td>{esc(row.description)}</td><td>{needs}</td><td>{fix}</td></tr>'
+        )
+    for problem in report.problems:
+        rows.append(
+            f'<tr class="attention"><td></td><td class="key">{esc(problem.name)}</td>'
+            f'<td>{pill("warn", problem.label)}</td><td colspan="4">{_setup_text(problem.cells["detail"])}</td></tr>'
+        )
+    return f'<div class="scroll"><table class="data">{head}{"".join(rows)}</table></div>'
+
+
+def _piece_box(kind: str, pieces: Sequence[Piece]) -> str:
+    """One box for each kind of piece; the skills and jobs boxes name every one they cover."""
+    if len(pieces) == 1:
+        label, detail = pieces[0].label, pieces[0].detail
+    else:
+        plural = {"skills": "Skills", "jobs": "Scheduled jobs"}.get(kind, pieces[0].label)
+        label = f"{plural} {', '.join(piece.name for piece in pieces)}"
+        detail = pieces[0].detail.replace("its link", "their links").replace("its entry", "their entries")
+        detail = detail.replace("its run history stays", "their run history stays")
+    checked = "" if kind == "jobs" else " checked"
+    return (
+        f'<label class="piece"><input type="checkbox" name="remove" value="{esc(kind)}"{checked}>'
+        f"<span><b>{esc(label)}</b><small>{_setup_text(detail)}</small></span></label>"
+    )
+
+
+def uninstall_popup(name: str, pieces: Sequence[Piece]) -> str:
+    """The pop-up offering to uninstall a feature just switched off, one box per kind of piece it set up."""
+    from shed.uninstall import PIECES
+
+    boxes = "".join(
+        _piece_box(kind, found) for kind in PIECES if (found := [p for p in pieces if p.kind == kind])
+    )
+    return (
+        '<div class="scrim"></div><dialog open class="popup" aria-labelledby="uninstall-title" '
+        'aria-describedby="uninstall-body"><form method="post" action="/setup/uninstall">'
+        f'<input type="hidden" name="name" value="{esc(name)}">'
+        f'<h2 id="uninstall-title">{esc(name)} is off. Uninstall it too?</h2>'
+        f'<p id="uninstall-body">{esc(UNINSTALL_BODY)}</p>'
+        f"<fieldset><legend>What to remove</legend>{boxes}</fieldset>"
+        '<p class="muted">Uninstalling runs in Terminal, like Set up this machine. '
+        f"To use {esc(name)} again afterwards, switch it on and press Set up this machine.</p>"
+        '<div class="actions"><a class="button" href="/setup">Keep it installed</a>'
+        '<button class="primary" type="submit">Uninstall in Terminal</button></div></form></dialog>'
+    )
+
+
+def setup_page(
+    sections: Sequence[SetupSection],
+    now: datetime,
+    notice: tuple[str, bool] | None = None,
+    features: FeaturesReport | None = None,
+    popup: str = "",
+) -> tuple[str, str]:
+    """(body, strip) of the Setup tab: the Features section, then one table per section, each problem with the
+    command that fixes it.
+
+    ``notice`` is a button's or switch's last answer and whether it was an error, shown once; ``popup`` is the
+    uninstall pop-up, when a feature was just switched off.
     """
     legend = "".join(
         f"<span>{pill(_SETUP_PILLS[state], label)} {meaning}</span>"
@@ -1050,10 +1188,19 @@ def setup_page(
     ]
     if notice:
         parts.insert(1, f'<p class="{"error" if notice[1] else "summary"}">{esc(notice[0])}</p>')
+    checks = list(sections)
+    if features is not None:
+        on = sum(row.on for row in features.rows)
+        parts.append(
+            f"<h2>Features <small>{on} of {len(features.rows)} on · {esc(FEATURES_NOTE)}</small></h2>"
+        )
+        parts.append(_features_table(features))
+        checks.append(SetupSection("Features", "", (), features.checks()))
     for section in sections:
         parts.append(f"<h2>{_setup_text(section.title)} <small>{_setup_text(section.note)}</small></h2>")
         parts.append(_setup_table(section))
-    return "\n".join(parts), setup_strip(sections, now)
+    parts.append(popup)
+    return "\n".join(parts), setup_strip(checks, now)
 
 
 # --- server ---------------------------------------------------------------------------------------
@@ -1174,10 +1321,11 @@ class UIServer(ThreadingHTTPServer):
 
     def views(self, jobs: Sequence[Job] | None = None) -> dict[str, str]:
         """Job name -> page label for every job whose tool ships a view; the job name is added on a clash."""
+        off = off_tools(self.tools_dir)
         found = {
             job.name: v[0]
             for job in (self.jobs() if jobs is None else jobs)
-            if (v := self.view_for(job.tool))
+            if job.tool not in off and (v := self.view_for(job.tool))
         }
         dupes = {title for title, n in Counter(found.values()).items() if n > 1}
         return {job: f"{title} ({job})" if title in dupes else title for job, title in found.items()}
@@ -1188,11 +1336,12 @@ class UIServer(ThreadingHTTPServer):
         return self._pages[tool]
 
     def pages(self) -> dict[str, str]:
-        """Tool name -> page title for every tool whose folder holds a page.py."""
+        """Tool name -> page title for every switched-on tool whose folder holds a page.py."""
+        off = off_tools(self.tools_dir)
         return {
             tool: found[0]
             for tool, folder in sorted(tool_dirs(self.tools_dir).items())
-            if (folder / "page.py").is_file() and (found := self.page_for(tool))
+            if tool not in off and (folder / "page.py").is_file() and (found := self.page_for(tool))
         }
 
     def run_jobs(self, *, force: bool = False, only: Sequence[str] = ()) -> list[RunRecord]:
@@ -1252,6 +1401,8 @@ class UIServer(ThreadingHTTPServer):
         except ToolError as exc:
             print(f"events: {exc}", file=sys.stderr)
             return
+        if tool in off_tools(self.tools_dir):
+            return  # treated like a tool no job runs
         for job in jobs:
             if job.enabled and job.tool == tool:
                 self.events.event(job.name)
@@ -1427,7 +1578,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/":
                 busy = bool(ui.running)
                 jobs = ui.jobs()
-                body = dashboard(jobs, ui.store, ui.running, ui.cron_file, now, views=ui.views(jobs))
+                off = off_tools(ui.tools_dir)
+                body = dashboard(jobs, ui.store, ui.running, ui.cron_file, now, views=ui.views(jobs), off=off)
                 # Pages holding run-now or tunnel forms refuse framing: a click through a frame carries our Origin.
                 self._page("jobs", body, refresh_s=BUSY_REFRESH_S if busy else REFRESH_S, frame=False)
             elif path == "/tools":
@@ -1440,15 +1592,17 @@ class Handler(BaseHTTPRequestHandler):
                 body = tunnels_page(ui.tunnels, ui.server_address[1], now, notice)
                 self._page("tunnels", body, refresh_s=BUSY_REFRESH_S if busy else REFRESH_S, frame=False)
             elif path == "/setup":
-                self._setup_page(now)
+                self._setup_page(now, (query.get("uninstall") or [""])[0])
             elif path == "/api/stamp":
                 self._json({"stamp": ui.store.stamp()})
             elif path == "/api/tunnels":
                 self._json({"cloudflared": ui.tunnels.install_state(), "tunnels": ui.tunnels.statuses()})
             elif path == "/api/jobs":
-                self._json([job_summary(job, ui.store, ui.running) for job in ui.jobs()])
+                off = off_tools(ui.tools_dir)
+                self._json([job_summary(job, ui.store, ui.running, off) for job in ui.jobs()])
             elif path == "/api/tools":
-                tools = load_all_tools(ui.tools_dir)
+                off = off_tools(ui.tools_dir)
+                tools = [tool for tool in load_all_tools(ui.tools_dir) if tool.name not in off]
                 self._json(
                     [
                         {"name": t.name, "description": t.description, "input": t.input.model_json_schema()}
@@ -1461,12 +1615,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self._not_found(f"job {m.group(1)}")
                 running = job.name in ui.running
                 label = ui.views([job]).get(job.name)
-                body = job_page(job, ui.store, running, ui.notices.get(job.name), now, view_label=label)
+                body = job_page(
+                    job,
+                    ui.store,
+                    running,
+                    ui.notices.get(job.name),
+                    now,
+                    view_label=label,
+                    off_feature=off_tools(ui.tools_dir).get(job.tool),
+                )
                 self._page(job.name, body, refresh_s=BUSY_REFRESH_S if running else REFRESH_S, frame=False)
             elif m := _VIEW.match(path):
                 job = self._job(m.group(1))
                 if job is None:
                     return self._not_found(f"job {m.group(1)}")
+                if feature := off_tools(ui.tools_dir).get(job.tool):
+                    return self._not_found(off_message(job.tool, feature))
                 found = ui.view_for(job.tool)
                 if found is None:
                     return self._not_found(f"{job.tool} has no dashboard page")
@@ -1496,10 +1660,13 @@ class Handler(BaseHTTPRequestHandler):
         except ToolError as exc:
             self._page("error", f"<h1>Error</h1><pre>{esc(str(exc))}</pre>", status=500)
 
-    def _form(self) -> dict[str, str]:
+    def _form_values(self) -> dict[str, list[str]]:
+        """The posted form, every value of each field."""
         length = int(self.headers.get("Content-Length") or 0)
-        data = parse_qs(self.rfile.read(length).decode("utf-8", "replace")) if length else {}
-        return {k: v[0] for k, v in data.items() if v}
+        return parse_qs(self.rfile.read(length).decode("utf-8", "replace")) if length else {}
+
+    def _form(self) -> dict[str, str]:
+        return {k: v[0] for k, v in self._form_values().items() if v}
 
     def _tunnel_action(self, path: str) -> bool:
         """Handle the Tunnels page's forms; every outcome lands back on /tunnels, errors as a notice."""
@@ -1547,17 +1714,79 @@ class Handler(BaseHTTPRequestHandler):
         self._page("forbidden", forbidden, status=HTTPStatus.FORBIDDEN, frame=False)
         return False
 
-    def _setup_page(self, now: datetime) -> None:
-        """The Setup tab. It shows paths in the home folder and how the agents are set up, so local only."""
+    def _machine(self) -> Machine:
+        from shed.setup_report import (
+            Machine,
+        )  # local: setup_report imports shed.update, which imports this module
+
+        return Machine.here(self.ui.tools_dir, self.ui.state_dir, self.ui.cron_file, home=self.ui.home)
+
+    def _setup_page(self, now: datetime, uninstall: str) -> None:
+        """The Setup tab. It shows paths in the home folder and how the agents are set up, so local only.
+
+        ``uninstall`` names a feature just switched off; its pop-up shows while it is off and still installed."""
         if not self._local_only("/setup", "This page shows how this machine is set up", post=False):
             return
-        from shed import setup_report  # local: setup_report imports shed.update, which imports this module
+        from shed import setup_report
 
         ui = self.ui
-        machine = setup_report.Machine.here(ui.tools_dir, ui.state_dir, ui.cron_file, home=ui.home)
+        machine = self._machine()
         notice, ui.setup_notice = ui.setup_notice, None
-        body, strip = setup_page(setup_report.setup_sections(machine), now, notice)
+        report = setup_report.feature_rows(machine)
+        row = next((r for r in report.rows if r.name == uninstall and not r.on and r.installed), None)
+        popup = uninstall_popup(row.name, row.installed) if row else ""
+        body, strip = setup_page(setup_report.setup_sections(machine), now, notice, report, popup)
         self._page("setup", body, frame=False, strip=strip)
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(HTTPStatus.SEE_OTHER)
+        self.send_header("Location", location)
+        self.end_headers()
+
+    def _setup_feature(self) -> None:
+        """A feature's switch: switch it on or off at once, then back to the tab, with the pop-up when a feature
+        just switched off still has something installed."""
+        if not self._local_only("/setup", "This switch changes what this machine runs", post=True):
+            return
+        from shed.uninstall import installed
+
+        form = self._form()
+        name, state = form.get("name", ""), form.get("state", "")
+        location = "/setup"
+        try:
+            if state not in ("on", "off"):
+                raise UsageError(f'Unknown state "{state}" (on or off)')
+            if state == "on":
+                switch_on([name], self.ui.tools_dir)
+            elif (left := switch_off([name], self.ui.tools_dir).states.get(name)) and installed(
+                left.feature, self._machine()
+            ):
+                location = f"/setup?uninstall={quote(name)}"  # a listed name that is no feature has no state
+        except ShedError as exc:
+            self.ui.setup_notice = (str(exc), True)
+        self._redirect(location)
+
+    def _setup_uninstall(self) -> None:
+        """The pop-up's button: open Terminal on `shed features uninstall` for the ticked kinds of piece."""
+        if not self._local_only("/setup", "This button uninstalls a feature", post=True):
+            return
+        from shed.uninstall import check_pieces
+
+        form = self._form_values()
+        name, pieces = (form.get("name") or [""])[0], form.get("remove", [])
+        try:
+            now = choice(self.ui.tools_dir)
+            if name not in now.states:
+                raise unknown_feature(name, now)
+            check_pieces(pieces)
+            if pieces:
+                opened = setup_button.run_uninstall(self.ui.state_dir, SHED_ROOT, sys.platform, name, pieces)
+                self.ui.setup_notice = (opened, False)
+            else:
+                self.ui.setup_notice = ("Nothing was ticked, so nothing was removed.", False)
+        except ShedError as exc:
+            self.ui.setup_notice = (str(exc), True)
+        self._redirect("/setup")
 
     def _setup_run(self) -> None:
         """The Setup tab's button: open Terminal on the setup script, then back to the tab with the answer."""
@@ -1576,6 +1805,8 @@ class Handler(BaseHTTPRequestHandler):
         """A tool's own page, with the notice its last save left shown once above it."""
         if not self._local_only(f"/page/{tool}", "This page changes settings", post=False):
             return
+        if feature := off_tools(self.ui.tools_dir).get(tool):
+            return self._not_found(off_message(tool, feature))
         found = self.ui.page_for(tool)
         if found is None:
             return self._not_found(f"{tool} has no page")
@@ -1589,6 +1820,8 @@ class Handler(BaseHTTPRequestHandler):
         """Hand a form to the tool's submit(); its answer, or its ToolError, becomes the page's notice."""
         if not self._local_only(f"/page/{tool}", "This page changes settings", post=True):
             return
+        if feature := off_tools(self.ui.tools_dir).get(tool):
+            return self._not_found(off_message(tool, feature))
         found = self.ui.page_for(tool)
         if found is None:
             return self._not_found(f"{tool} has no page")
@@ -1613,14 +1846,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._tool_page_save(m.group(1))
         if path == "/setup/run":
             return self._setup_run()
+        if path == "/setup/feature":
+            return self._setup_feature()
+        if path == "/setup/uninstall":
+            return self._setup_uninstall()
         if self._tunnel_action(path):
             return
         if m := _RUN_NOW.match(path):
             if not self._local_only(f"/jobs/{m.group(1)}", "This form starts a job", post=True):
                 return
-            if self._job(m.group(1)) is None:
+            job = self._job(m.group(1))
+            if job is None:
                 return self._not_found(f"job {m.group(1)}")
-            self.ui.run_async(m.group(1))
+            if feature := off_tools(self.ui.tools_dir).get(job.tool):
+                self.ui.notices[job.name] = off_message(job.tool, feature)
+            else:
+                self.ui.run_async(job.name)
             self.send_response(HTTPStatus.SEE_OTHER)
             self.send_header("Location", f"/jobs/{m.group(1)}")
             self.end_headers()

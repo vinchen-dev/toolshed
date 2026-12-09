@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 
 from shed.cron import RunRecord
-from shed.scaffold import scaffold_tool
 from shed.ui import (
     Coalescer,
     UIServer,
@@ -33,12 +32,12 @@ from shed.ui import (
 )
 from shed.version import current as shed_version
 
+Tree = Callable[..., Path]  # the feature_tree fixture
+
 
 @pytest.fixture
-def server(tmp_path: Path) -> Iterator[UIServer]:
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    scaffold_tool("echo-x", tools_dir=tools)
+def server(tmp_path: Path, feature_tree: Tree) -> Iterator[UIServer]:
+    tools = feature_tree(tmp_path / "tools", "kit", "echo-x").parent
     cron = tmp_path / "cron.toml"
     cron.write_text('[jobs.echo]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "hi <b>", upper = true }\n')
     srv = UIServer(("127.0.0.1", 0), cron_file=cron, state_dir=tmp_path / "state", tools_dir=tools)
@@ -113,19 +112,18 @@ def test_dashboard_run_now_and_api(server: UIServer) -> None:
         assert resp.status == 200 and resp.headers["Content-Type"] == "font/woff2" and resp.read(4) == b"wOF2"
 
 
-def test_tools_page_sections_tools_by_group_with_their_server(tmp_path: Path) -> None:
+def test_tools_page_sections_tools_by_feature_with_their_server(tmp_path: Path, feature_tree: Tree) -> None:
     tools = tmp_path / "tools"
-    tools.mkdir()
-    for name in ("SN/lark/beta-x", "echo-x", "core/database/gamma-x", "core/alpha-x"):
-        scaffold_tool(name, tools_dir=tools)
+    for feature, name in (("lark", "beta-x"), ("kit", "echo-x"), ("database", "gamma-x"), ("git", "alpha-x")):
+        feature_tree(tools, feature, name)
     body = tools_page(tools)
-    core = body.index('id="group-core">core <small>tool-shed · shed mcp --group core · 1 tool</small>')
-    database = body.index('id="group-core-database">core/database <small>tool-shed-database ·')
-    lark = body.index(
-        'id="group-SN-lark">SN/lark <small>tool-shed-lark · shed mcp --group SN/lark · 1 tool</small>'
+    database = body.index(
+        'id="group-database">database <small>tool-shed-database · shed mcp --group database'
     )
-    top = body.index('id="group-top">top level <small>no group folder')
-    assert core < database < lark < top
+    git = body.index('id="group-git">git <small>tool-shed-git · shed mcp --group git · 1 tool</small>')
+    kit = body.index('id="group-kit">kit <small>tool-shed-kit ·')
+    lark = body.index('id="group-lark">lark <small>tool-shed-lark · shed mcp --group lark · 1 tool</small>')
+    assert database < git < kit < lark
     assert body.count('<details class="tool" id="tool-') == 4 and 'href="#tool-beta-x"' in body
     assert body.index('id="tool-alpha-x"') < body.index('id="tool-beta-x"') < body.index('id="tool-echo-x"')
 
@@ -133,7 +131,7 @@ def test_tools_page_sections_tools_by_group_with_their_server(tmp_path: Path) ->
 def test_tool_view_page(server: UIServer, tmp_path: Path) -> None:
     base = server.url()
     assert get(f"{base}/view/echo")[0] == 404 and get(f"{base}/view/nope")[0] == 404
-    (tmp_path / "tools" / "echo-x" / "view.py").write_text(
+    (tmp_path / "tools" / "kit" / "echo-x" / "view.py").write_text(
         "TITLE = 'Echo view'\n"
         "def view(job, runs, now, query):\n"
         '    return f\'<h1>Echo view</h1><p>{job} {len(runs)} runs {query.get("hours", "-")}</p>\'\n'
@@ -541,7 +539,7 @@ def ask(
 @pytest.fixture
 def paged(server: UIServer, tmp_path: Path) -> tuple[str, Path]:
     """The dashboard with a settings page beside its scaffolded tool: (base url, the file a save writes)."""
-    folder = tmp_path / "tools" / "echo-x"
+    folder = tmp_path / "tools" / "kit" / "echo-x"
     (folder / "page.py").write_text(PAGE_MODULE)
     server._pages.clear()
     return server.url(), folder / "saved.txt"
@@ -550,7 +548,7 @@ def paged(server: UIServer, tmp_path: Path) -> tuple[str, Path]:
 def test_a_tool_with_a_page_gets_a_nav_link_and_its_own_route(server: UIServer, tmp_path: Path) -> None:
     base = server.url()
     assert get(f"{base}/page/echo-x")[0] == 404 and get(f"{base}/page/nope")[0] == 404
-    (tmp_path / "tools" / "echo-x" / "page.py").write_text(PAGE_MODULE)
+    (tmp_path / "tools" / "kit" / "echo-x" / "page.py").write_text(PAGE_MODULE)
     server._pages.clear()
     status, body = get(f"{base}/page/echo-x")
     assert status == 200 and "<p>saved: nothing</p>" in body
@@ -790,12 +788,11 @@ def test_a_later_request_waits_its_delay_keeps_the_gap_and_absorbs_events() -> N
     assert runs == ["a", "a"]
 
 
-def recheck_tools(tmp_path: Path, body: str) -> tuple[Path, Path]:
+def recheck_tools(tmp_path: Path, body: str, feature_tree: Tree) -> tuple[Path, Path]:
     """A tools tree whose echo tool has a `recheck` with ``body``, and a cron file with two jobs on it."""
     tools = tmp_path / "tools"
-    tools.mkdir()
-    scaffold_tool("echo-x", tools_dir=tools)
-    with (tools / "echo-x" / "tool.py").open("a", encoding="utf-8") as file:
+    kit = feature_tree(tools, "kit", "echo-x")
+    with (kit / "echo-x" / "tool.py").open("a", encoding="utf-8") as file:
         file.write(f"\n\ndef recheck(result):\n    {body}\n")
     cron = tmp_path / "cron.toml"
     cron.write_text(
@@ -805,9 +802,11 @@ def recheck_tools(tmp_path: Path, body: str) -> tuple[Path, Path]:
     return tools, cron
 
 
-def asked_again(tmp_path: Path, body: str) -> tuple[list[tuple[str, float]], list[RunRecord]]:
+def asked_again(
+    tmp_path: Path, body: str, feature_tree: Tree
+) -> tuple[list[tuple[str, float]], list[RunRecord]]:
     """Run every job once; the follow-up runs the tool's `recheck` asked for, and the records."""
-    tools, cron = recheck_tools(tmp_path, body)
+    tools, cron = recheck_tools(tmp_path, body, feature_tree)
     srv = UIServer(("127.0.0.1", 0), cron_file=cron, state_dir=tmp_path / "state", tools_dir=tools)
     try:
         asked: list[tuple[str, float]] = []
@@ -817,24 +816,24 @@ def asked_again(tmp_path: Path, body: str) -> tuple[list[tuple[str, float]], lis
         srv.server_close()
 
 
-def test_a_tool_can_ask_for_another_run_after_a_result(tmp_path: Path) -> None:
-    asked, records = asked_again(tmp_path, 'return 5.0 if result.get("result") == "again" else None')
+def test_a_tool_can_ask_for_another_run_after_a_result(tmp_path: Path, feature_tree: Tree) -> None:
+    asked, records = asked_again(
+        tmp_path, 'return 5.0 if result.get("result") == "again" else None', feature_tree
+    )
     assert asked == [("again", 5.0)], "the settled result asks for nothing"
     assert all(record.ok for record in records)
 
 
 def test_a_recheck_that_raises_schedules_nothing_and_keeps_the_runs(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], feature_tree: Tree
 ) -> None:
-    asked, records = asked_again(tmp_path, 'raise ValueError("broken")')
+    asked, records = asked_again(tmp_path, 'raise ValueError("broken")', feature_tree)
     assert asked == [] and len(records) == 2 and all(record.ok for record in records)
     assert "recheck: echo-x: broken" in capsys.readouterr().err
 
 
-def test_a_tool_without_a_recheck_is_never_run_again_on_its_own(tmp_path: Path) -> None:
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    scaffold_tool("echo-x", tools_dir=tools)
+def test_a_tool_without_a_recheck_is_never_run_again_on_its_own(tmp_path: Path, feature_tree: Tree) -> None:
+    tools = feature_tree(tmp_path / "tools", "kit", "echo-x").parent
     cron = tmp_path / "cron.toml"
     cron.write_text('[jobs.echo]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "hi" }\n')
     srv = UIServer(("127.0.0.1", 0), cron_file=cron, state_dir=tmp_path / "state", tools_dir=tools)
@@ -857,10 +856,10 @@ def events_cron(tmp_path: Path, tools: Path) -> Path:
     return cron
 
 
-def test_on_event_schedules_only_the_enabled_jobs_that_run_the_tool(tmp_path: Path) -> None:
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    scaffold_tool("echo-x", tools_dir=tools)
+def test_on_event_schedules_only_the_enabled_jobs_that_run_the_tool(
+    tmp_path: Path, feature_tree: Tree
+) -> None:
+    tools = feature_tree(tmp_path / "tools", "kit", "echo-x").parent
     srv = UIServer(
         ("127.0.0.1", 0),
         cron_file=events_cron(tmp_path, tools),
@@ -896,10 +895,10 @@ def test_an_agent_event_through_a_tunnel_or_from_another_site_is_refused(server:
     assert seen == ["echo-x", "echo-x"]
 
 
-def test_an_agent_event_is_answered_at_once_and_triggers_a_snapshot(tmp_path: Path) -> None:
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    scaffold_tool("echo-x", tools_dir=tools)
+def test_an_agent_event_is_answered_at_once_and_triggers_a_snapshot(
+    tmp_path: Path, feature_tree: Tree
+) -> None:
+    tools = feature_tree(tmp_path / "tools", "kit", "echo-x").parent
     cron = tmp_path / "cron.toml"
     cron.write_text('[jobs.echo]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "hi" }\n')
     srv = UIServer(

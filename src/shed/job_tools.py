@@ -22,6 +22,7 @@ from shed.cron import (
     run_summary,
 )
 from shed.define import Tool, ToolContext
+from shed.features import off_tools
 from shed.lib.errors import ToolError, UsageError
 from shed.ui import DEFAULT_HOST, DEFAULT_PORT
 
@@ -80,7 +81,11 @@ class ResultInput(JobInput):
 def jobs_status(_params: NoInput, _ctx: ToolContext) -> dict[str, Any]:
     jobs = load_jobs(CRON_FILE)
     store, running = _store(), _running()
-    return {"health": health(jobs, store, running), "jobs": [job_summary(j, store, running) for j in jobs]}
+    off = off_tools()
+    return {
+        "health": health(jobs, store, running),
+        "jobs": [job_summary(j, store, running, off) for j in jobs],
+    }
 
 
 def job_runs(params: RunsInput, _ctx: ToolContext) -> list[dict[str, Any]]:
@@ -130,11 +135,12 @@ JOB_TOOLS: tuple[Tool[Any, Any], ...] = (
         name="jobs-status",
         description=(
             "Health of the scheduled jobs the dashboard shows: whether anything is failing or all is "
-            "healthy, and per job its tool, interval, last run and next due time. Read this before "
-            "re-running a tool by hand."
+            "healthy, and per job its tool, interval, last run, next due time and, when its feature is "
+            "switched off, which one. Read this before re-running a tool by hand."
         ),
         input=NoInput,
         run=jobs_status,
+        version="0.2.0",
     ),
     Tool(
         name="job-runs",

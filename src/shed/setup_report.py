@@ -8,27 +8,31 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
-import tomllib
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from shutil import which
-from typing import Any, get_args
+from typing import get_args
 
+from shed.agent_configs import MCP_CONFIGS, registered
 from shed.cron import AGENT_LABEL, agent_installed, shed_executable
 from shed.define import SetupRow, SetupSection, SetupState
+from shed.features import choice, off_tools
+from shed.job_tools import JOBS_GROUP
 from shed.lib.errors import ToolError
 from shed.lib.setup_rows import AGENT_NAMES, UV_SCRIPT, skill_links_row, tilde
-from shed.registry import SHED_ROOT, group_order, list_groups, load_tool_part, tool_dirs
+from shed.registry import SHED_ROOT, feature_names, list_groups, load_tool_part, tool_dirs
 from shed.skills import link_state, list_skills, skills_dir
+from shed.uninstall import Piece, installed, unregistered
 from shed.update import (
     REMOVE_STEPS,
-    SERVER_PREFIX,
     groups_to_register,
+    is_shed_server,
     load_settings,
     merge_event_hooks,
+    retired_registrations,
+    served_group,
     server_line,
     server_names,
     wanted_event_hooks,
@@ -41,23 +45,6 @@ CHROMIUM_BUILDS = ("chromium", "chromium-headless-shell")  # `playwright install
 MACHINE_ENV = ("PLAYWRIGHT_BROWSERS_PATH", "XDG_CACHE_HOME")  # the only environment the checks read
 CHOWN_FIX = "sudo chown $(whoami) ~/Library/LaunchAgents && shed start"
 CLOUDFLARED_PAGE = "https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation/"
-
-
-@dataclass(frozen=True, slots=True)
-class McpConfig:
-    """Where an agent keeps its user-scope MCP servers."""
-
-    file: str
-    """Under the home folder."""
-
-    parse: Callable[[str], Any]
-    table: str
-
-
-MCP_CONFIGS = {
-    "claude": McpConfig(".claude.json", json.loads, "mcpServers"),
-    "codex": McpConfig(".codex/config.toml", tomllib.loads, "mcp_servers"),
-}
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,8 +82,68 @@ class Machine:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class FeatureRow:
+    """One feature on the Setup tab: its switch, its state and what it still has installed."""
+
+    name: str
+    description: str
+    tools: int
+    needs: tuple[str, ...]
+    on: bool
+    needed_by: tuple[str, ...]
+    unregistered: bool
+    """On, but an agent on this machine does not hold its MCP server yet."""
+
+    installed: tuple[Piece, ...]
+
+    @property
+    def locked(self) -> bool:
+        """A switched-on feature that another switched-on feature needs; its switch cannot be turned off."""
+        return self.on and bool(self.needed_by)
+
+
+@dataclass(frozen=True, slots=True)
+class FeaturesReport:
+    rows: list[FeatureRow]
+    problems: list[SetupRow]
+    """What is wrong with this machine's features list, each needing attention."""
+
+    def checks(self) -> list[SetupRow]:
+        """The rows as the strip counts them: on is set up, off is not here, problems need attention."""
+        states = [
+            SetupRow(r.name, "ok" if r.on else "absent", "on" if r.on else "off", {}) for r in self.rows
+        ]
+        return [*states, *self.problems]
+
+
+def feature_rows(machine: Machine) -> FeaturesReport:
+    """Every feature with its state, and the problems with this machine's features list."""
+    now = choice(machine.tools_dir)
+    here = [agent for agent in AGENT_NAMES if _agent_here(machine, agent)]
+    rows: list[FeatureRow] = []
+    for name, state in now.states.items():
+        pieces = tuple(installed(state.feature, machine))
+        rows.append(
+            FeatureRow(
+                name,
+                state.feature.description,
+                len(state.feature.tools),
+                state.feature.needs,
+                state.on,
+                state.needed_by,
+                state.on and unregistered(pieces, here),
+                pieces,
+            )
+        )
+    problems = [
+        SetupRow("features list", "attention", "attention", {"detail": text}) for text in now.problems
+    ]
+    return FeaturesReport(rows, problems)
+
+
 def setup_sections(machine: Machine) -> list[SetupSection]:
-    """The Shed section, then the sections each tool's setup.py adds, core tools first."""
+    """The Shed section, then the sections each tool's setup.py adds, by feature name."""
     rows = [
         _global_shed(machine),
         _uv(machine),
@@ -116,8 +163,9 @@ def setup_sections(machine: Machine) -> list[SetupSection]:
 
 def _tool_sections(tools_dir: Path) -> list[SetupSection]:
     folders, groups = tool_dirs(tools_dir), list_groups(tools_dir)
+    switched_off = set(off_tools(tools_dir).values())
     found: list[SetupSection] = []
-    for group in sorted(groups, key=group_order):
+    for group in sorted(set(groups) - switched_off):
         for name in groups[group]:
             if (folders[name] / "setup.py").is_file():
                 found += _sections_of(name, tools_dir)
@@ -254,45 +302,45 @@ def _agent(machine: Machine, agent: str) -> SetupRow:
     return SetupRow(name, "ok", "found", {"detail": f"`~/.{agent}`"})
 
 
-def _registered(machine: Machine, config: McpConfig) -> dict[str, tuple[object, object]]:
-    """Server name -> (command, args) from the agent's user config; nothing else in that file is read."""
-    path = machine.home / config.file
-    if not path.is_file():
-        return {}
-    data = config.parse(path.read_text(encoding="utf-8"))
-    servers = data.get(config.table, {}) if isinstance(data, dict) else None
-    if not isinstance(servers, dict):
-        raise ValueError("its MCP servers are not a table of servers")
-    return {
-        str(name): (entry.get("command"), entry.get("args")) if isinstance(entry, dict) else (None, None)
-        for name, entry in servers.items()
-    }
-
-
 def _mcp_servers(machine: Machine, agent: str) -> SetupRow:
     name, config = f"MCP servers in {AGENT_NAMES[agent]}", MCP_CONFIGS[agent]
     if not _agent_here(machine, agent):
         return _not_here(name, agent)
     shown = f"`~/{config.file}`"
     try:
-        registered = _registered(machine, config)
+        have = registered(machine.home, config)
     except (OSError, ValueError) as exc:
         return _could_not_tell(name, f"{shown}: {exc}", machine)
     expected = server_names(groups_to_register(machine.tools_dir))
     runs = {group: (server_line(group)[0], list(server_line(group)[1:])) for group in expected}
-    missing = [server for server in expected.values() if server not in registered]
-    wrong = [s for group, s in expected.items() if s in registered and registered[s] != runs[group]]
+    missing = [server for server in expected.values() if server not in have]
+    wrong = [s for group, s in expected.items() if s in have and have[s] != runs[group]]
     known = set(expected.values())
-    leftover = sorted(s for s in registered if s not in known and re.fullmatch(rf"{SERVER_PREFIX}(-.+)?", s))
+    features = set(feature_names(machine.tools_dir))
+    retired = [(s, g) for s, g in retired_registrations(have, {*features, JOBS_GROUP}) if s not in known]
+    paused = sorted(
+        s for s, (cmd, args) in have.items() if s not in known and served_group(cmd, args) in features
+    )
+    shed_own = (s for s in have if s not in known and is_shed_server(s))
+    leftover = sorted(set(shed_own) - set(paused) - {s for s, _ in retired})
     label = f"{len(expected) - len(missing) - len(wrong)} of {len(expected)}"
-    found = (("not registered", missing), ("runs something else", wrong), ("left over", leftover))
+    found = (
+        ("not registered", missing),
+        ("runs something else", wrong),
+        ("registered for groups that no longer exist", [f"{s} ({g})" for s, g in retired]),
+        ("left over", leftover),
+        ("also registered, switched off", paused),
+    )
     detail = {"detail": "; ".join(f"{what}: {', '.join(servers)}" for what, servers in found if servers)}
     if missing or wrong:
         return SetupRow(name, "missing" if missing else "attention", label, detail, "shed update")
+    if retired:
+        return SetupRow(name, "attention", label, detail, "shed update")
     if leftover:
         removes = " && ".join(REMOVE_STEPS[agent](server).text() for server in leftover)
         return SetupRow(name, "attention", label, detail, removes)
-    return SetupRow(name, "ok", label, {"detail": f"{', '.join(expected.values())} in {shown}"})
+    switched_off = f"; also registered, switched off: {', '.join(paused)}" if paused else ""
+    return SetupRow(name, "ok", label, {"detail": f"{', '.join(expected.values())} in {shown}{switched_off}"})
 
 
 def _skills(machine: Machine) -> SetupRow:
@@ -300,8 +348,15 @@ def _skills(machine: Machine) -> SetupRow:
     if not _agent_here(machine, "claude"):
         return _not_here(name, "claude")
     folder = machine.home / ".claude" / "skills"
-    links = [(s.name, link_state(s.path, folder / s.name)) for s in list_skills(machine.skills_dir)]
-    return skill_links_row(name, links, folder, machine.home, "shed skills link")
+    on = set(choice(machine.tools_dir).on())
+    skills = list_skills(machine.skills_dir)
+    links = [(s.name, link_state(s.path, folder / s.name)) for s in skills if s.group in on]
+    paused = [s.name for s in skills if s.group not in on and link_state(s.path, folder / s.name) == "linked"]
+    found = skill_links_row(name, links, folder, machine.home, "shed update")
+    if not paused:
+        return found
+    detail = f"{found.cells['detail']}; also linked, switched off: {', '.join(paused)}"
+    return replace(found, cells={**found.cells, "detail": detail})
 
 
 def _event_hooks(machine: Machine) -> SetupRow:
@@ -310,13 +365,13 @@ def _event_hooks(machine: Machine) -> SetupRow:
         return _not_here(name, "claude")
     settings = machine.home / ".claude" / "settings.json"
     shown = f"`{tilde(settings, machine.home)}`"
-    try:
-        wanted = wanted_event_hooks(machine.cron_file, machine.tools_dir)
-    except ToolError as exc:
-        return _could_not_tell(name, exc, machine)
     loaded = load_settings(settings)
     if loaded.problem:
         return _could_not_tell(name, f"{shown}: {loaded.problem}", machine)
+    try:
+        wanted = wanted_event_hooks(machine.cron_file, machine.tools_dir, loaded.data)
+    except ToolError as exc:
+        return _could_not_tell(name, exc, machine)
     if merge_event_hooks(loaded.data, wanted) != loaded.data:
         events = ", ".join(sorted(wanted)) or "none"
         detail = f"{shown} does not hold the hooks `shed update` writes ({events})"

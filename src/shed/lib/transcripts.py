@@ -1,6 +1,6 @@
 """Read Claude Code transcripts (~/.claude/projects/<encoded cwd>/<session>.jsonl) into session records.
 
-Shared by agent-watch (core) and by session-stats and transcript-digest (agent), which is why it lives here.
+Shared by agent-watch, session-stats and transcript-digest; it moved here when they sat in different groups.
 """
 
 from __future__ import annotations

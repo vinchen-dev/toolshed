@@ -186,9 +186,9 @@ SKILL = "---\nname: {name}\ndescription: Use when testing.\n---\n\n# {name}\n"
 def build_skills(skills: Path) -> Path:
     """Two vault skills and one of another group, as the shed lays them out."""
     for group, name in (
-        ("core/vault", "obsidian-audit"),
-        ("core/vault", "obsidian-recall"),
-        ("core", "agent-status"),
+        ("vault", "obsidian-audit"),
+        ("vault", "obsidian-recall"),
+        ("agents", "agent-status"),
     ):
         (skills / group / name).mkdir(parents=True)
         (skills / group / name / "SKILL.md").write_text(SKILL.format(name=name), encoding="utf-8")

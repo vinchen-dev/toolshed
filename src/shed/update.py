@@ -1,10 +1,11 @@
 """`shed update`: one command that brings this machine up to date after a pull or a `uv add`.
 
 Syncs the venv, reinstalls the global `shed` (so it sees new dependencies), installs Playwright's Chromium
-for the venv and for the global `shed` when it is a dependency, links every skill, registers every tool
-group found under tools/ (plus the job tools) as its own MCP server in Claude Code at user scope, and sets the
-Claude Code event hooks that let an agent-event tool's dashboard page follow a session live, then runs every
-tool that declares `ON_UPDATE`. Every step is idempotent."""
+for the venv and for the global `shed` when it is a dependency, registers each switched-on feature (plus the
+job tools) as its own MCP server in Claude Code and Codex, removes registrations of groups that no longer
+exist, links the switched-on features' skills, sets the Claude Code event hooks that let an agent-event tool's
+dashboard page follow a session live, then runs every switched-on tool that declares `ON_UPDATE`. A
+switched-off feature's registrations, links and hooks are left for `shed features uninstall`."""
 
 from __future__ import annotations
 
@@ -12,19 +13,29 @@ import copy
 import importlib.util
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import which
 from typing import Any
 
+from shed.agent_configs import MCP_CONFIGS, registered
 from shed.cron import CRON_FILE, load_jobs, shed_executable
 from shed.define import ToolContext
+from shed.features import choice, off_tools, readable_choice
 from shed.job_tools import JOBS_GROUP
 from shed.lib.errors import EXIT_FAILURE, EXIT_OK, ShedError, ToolError
 from shed.lib.shell import sh
-from shed.registry import SHED_ROOT, TOOLS_DIR, list_groups, load_tool, load_tool_module, tool_dirs
-from shed.skills import CLAUDE_SKILLS_DIR, SKILLS_DIR, link_skills
+from shed.registry import (
+    SHED_ROOT,
+    TOOLS_DIR,
+    feature_names,
+    list_groups,
+    load_tool,
+    load_tool_module,
+    tool_dirs,
+)
+from shed.skills import CLAUDE_SKILLS_DIR, SKILLS_DIR, link_skills, list_skills
 from shed.ui import DEFAULT_HOST, DEFAULT_PORT
 from shed.version import current as shed_version
 
@@ -35,6 +46,7 @@ EVENT_BASE = (
 )
 ON_UPDATE_LINE = re.compile(r"^ON_UPDATE\b", re.M)  # a cheap first cut; the loaded module decides
 EVENT_TIMEOUT_S = 2  # a hook that cannot reach a stopped dashboard fails at once; a hung one costs this much
+AGENT_TIMEOUT_S = 60  # an agent CLI removing a registration
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,23 +61,14 @@ class Step:
 
 
 def server_names(groups: Sequence[str]) -> dict[str, str]:
-    """MCP server name per group: `tool-shed` for core, else the last folder, or the full path on a clash."""
-    last = {g: g.rsplit("/", 1)[-1].lower() for g in groups}
-    counts: dict[str, int] = {}
-    for leaf in last.values():
-        counts[leaf] = counts.get(leaf, 0) + 1
-    names: dict[str, str] = {}
-    for group in groups:
-        if group == "core":
-            names[group] = SERVER_PREFIX
-            continue
-        suffix = last[group] if counts[last[group]] == 1 else group.lower().replace("/", "-")
-        names[group] = f"{SERVER_PREFIX}-{suffix}"
-    return names
+    """MCP server name per group (a feature, or jobs): `tool-shed-<group>`."""
+    return {group: f"{SERVER_PREFIX}-{group}" for group in groups}
 
 
 def groups_to_register(tools_dir: Path = TOOLS_DIR) -> list[str]:
-    return [g for g in list_groups(tools_dir) if g] + [JOBS_GROUP]
+    """Each switched-on feature that has tools, then the job tools."""
+    on = set(choice(tools_dir).on())
+    return [*(group for group in list_groups(tools_dir) if group in on), JOBS_GROUP]
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +158,7 @@ def plan(
 
 
 def registrations(tools_dir: Path = TOOLS_DIR, agents: Sequence[str] = tuple(AGENTS)) -> list[Registration]:
-    """Every group on this machine (plus jobs) as one MCP server per agent CLI, in registration order."""
+    """Every switched-on feature (plus jobs) as one MCP server per agent CLI, in registration order."""
     names = server_names(groups_to_register(tools_dir))
     out: list[Registration] = []
     for agent in agents:
@@ -165,14 +168,100 @@ def registrations(tools_dir: Path = TOOLS_DIR, agents: Sequence[str] = tuple(AGE
     return out
 
 
-def wanted_event_hooks(cron_file: Path, tools_dir: Path) -> dict[str, list[str]]:
+def served_group(command: object, args: object) -> str | None:
+    """The group a registration serves when it runs `shed mcp --group <group>`, as `server_line` writes it."""
+    runs_shed = isinstance(command, str) and Path(command).name == "shed"
+    if runs_shed and isinstance(args, list) and len(args) == 3 and args[:2] == ["mcp", "--group"]:
+        return str(args[2])
+    return None
+
+
+def is_shed_server(name: str) -> bool:
+    return re.fullmatch(rf"{SERVER_PREFIX}(-.+)?", name) is not None
+
+
+def retired_registrations(
+    found: Mapping[str, tuple[object, object]], groups: Collection[str]
+) -> list[tuple[str, str]]:
+    """(name, group) for each shed registration serving a group that no longer exists, in name order."""
+    retired: list[tuple[str, str]] = []
+    for name, (command, args) in sorted(found.items()):
+        group = served_group(command, args)
+        if is_shed_server(name) and group is not None and group not in groups:
+            retired.append((name, group))
+    return retired
+
+
+def remove_registration(step: Step) -> str | None:
+    """Run one agent CLI's remove step: None when it worked, else why not (a hang past the timeout too)."""
+    try:
+        result = sh(step.cmd, step.args, cwd=SHED_ROOT, allow_failure=True, timeout=AGENT_TIMEOUT_S)
+    except ToolError as exc:  # the step fails, not the run that asked for it
+        return str(exc)
+    if result.code == 0:
+        return None
+    return result.stderr.strip() or result.stdout.strip() or f"exit {result.code}"
+
+
+@dataclass(frozen=True, slots=True)
+class Retirement:
+    """One registration to remove because the group it serves no longer exists."""
+
+    agent: str
+    name: str
+    group: str
+    remove: Step
+
+
+def retirements(
+    home: Path, agents: Sequence[str], tools_dir: Path, keep: Collection[str], out: Callable[[str], None]
+) -> list[Retirement]:
+    """Each agent's shed registrations of retired groups, other than those about to be re-added."""
+    groups = {*feature_names(tools_dir), JOBS_GROUP}
+    found: list[Retirement] = []
+    for agent in agents:
+        config = MCP_CONFIGS[agent]
+        try:
+            servers = registered(home, config)
+        except (OSError, ValueError) as exc:
+            out(
+                f"{agent}: could not read ~/{config.file} ({exc}); "
+                "registrations of retired groups were not checked"
+            )
+            continue
+        for name, group in retired_registrations(servers, groups):
+            if name not in keep:
+                found.append(Retirement(agent, name, group, REMOVE_STEPS[agent](name)))
+    return found
+
+
+def shed_hook_urls(settings: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
+    """(event, url) for each hook the shed wrote in Claude Code's settings."""
+    hooks = settings.get("hooks")
+    for event, groups in hooks.items() if isinstance(hooks, dict) else ():
+        for group in groups if isinstance(groups, list) else ():
+            if _is_shed_group(group):
+                for hook in group["hooks"]:
+                    url = str(hook.get("url", "")) if isinstance(hook, dict) else ""
+                    if url.startswith(EVENT_BASE):
+                        yield str(event), url
+
+
+def wanted_event_hooks(
+    cron_file: Path, tools_dir: Path, settings: Mapping[str, Any] | None = None
+) -> dict[str, list[str]]:
     """Event name -> dashboard URLs to post to: one per Claude Code event an enabled, scheduled tool declares.
 
     The event names live on the tool (its `EVENT_HOOKS`), read through the registry; this host code only owns
-    the hook mechanics. A tool with no scheduled job, or none that declares events, contributes nothing."""
+    the hook mechanics. A tool with no scheduled job, or none that declares events, contributes nothing. A
+    switched-off feature's tools add none, and the hooks `settings` already holds for them are kept."""
+    off = off_tools(tools_dir)
     wanted: dict[str, list[str]] = {}
+    for event, url in shed_hook_urls(settings or {}):
+        if url.removeprefix(EVENT_BASE) in off and url not in wanted.setdefault(event, []):
+            wanted[event].append(url)
     for job in load_jobs(cron_file):
-        if not job.enabled:
+        if not job.enabled or job.tool in off:
             continue
         try:
             events = getattr(load_tool_module(job.tool, tools_dir), "EVENT_HOOKS", ())
@@ -224,14 +313,19 @@ def merge_event_hooks(settings: dict[str, Any], wanted: dict[str, list[str]]) ->
     return result
 
 
-def _write_settings(path: Path, data: dict[str, Any], previous: str | None) -> None:
-    """Write the settings atomically, keeping the previous content beside it as a one-deep backup."""
+def write_with_backup(path: Path, text: str, previous: str | None) -> None:
+    """Write the file in one step, keeping its previous content beside it as a one-deep backup."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if previous is not None:
         (path.parent / f"{path.name}.bak").write_text(previous, encoding="utf-8")
     tmp = path.parent / f"{path.name}.tmp"
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8")
     tmp.replace(path)
+
+
+def write_settings(path: Path, data: dict[str, Any], previous: str | None) -> None:
+    """Write Claude Code's settings in one step, keeping the previous content as a backup."""
+    write_with_backup(path, json.dumps(data, indent=2) + "\n", previous)
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,17 +361,17 @@ def apply_event_hooks(
     """Install (or remove) the shed's agent-event hooks in the Claude Code settings file, leaving the rest.
 
     Idempotent: writes only when the merge changes the file, and never touches a file it cannot parse."""
-    wanted = wanted_event_hooks(cron_file, tools_dir)
     loaded = load_settings(settings)
     if loaded.problem:
         return out(f"event hooks: left {settings} unchanged, {loaded.problem}")
+    wanted = wanted_event_hooks(cron_file, tools_dir, loaded.data)
     merged = merge_event_hooks(loaded.data, wanted)
     events = ", ".join(sorted(wanted)) or "none"
     if merged == loaded.data:
         return out(f"event hooks: already current in {settings} ({events})")
     if dry_run:
         return out(f"would set {len(wanted)} event hook(s) in {settings}: {events}")
-    _write_settings(settings, merged, loaded.text)
+    write_settings(settings, merged, loaded.text)
     out(f"event hooks: updated {settings} ({events})")
 
 
@@ -287,7 +381,10 @@ def update_tools(tools_dir: Path = TOOLS_DIR) -> list[str]:
     Only these are imported, and `run_update_tools` reads the attribute from the loaded module through the
     registry, so one that fails to load is reported instead of dropping out unnoticed."""
     found: list[str] = []
+    off = off_tools(tools_dir)
     for name, folder in sorted(tool_dirs(tools_dir).items()):
+        if name in off:
+            continue  # a switched-off feature is not set up
         try:
             source = (folder / "tool.py").read_text(encoding="utf-8")
         except OSError:
@@ -327,11 +424,15 @@ def run_update(
     skills_target: Path = CLAUDE_SKILLS_DIR,
     browser: bool | None = None,
     cloudflared: bool | None = None,
+    home: Path | None = None,
     dry_run: bool = False,
     out: Callable[[str], None] = print,
 ) -> int:
     cron_file = CRON_FILE if cron_file is None else cron_file  # resolved here so tests can point them away
     claude_settings = CLAUDE_SETTINGS if claude_settings is None else claude_settings
+    home = Path.home() if home is None else home
+    on = set(readable_choice(tools_dir).on())  # a list that can't be read stops the update before any step
+    skill_groups = sorted(on & {skill.group for skill in list_skills(skills_dir)})
     out(f"shed {shed_version()} at {SHED_ROOT}")
     present = [agent for agent in AGENTS if which(agent) is not None]
     for agent in AGENTS:
@@ -339,11 +440,14 @@ def run_update(
             out(f"{agent} CLI not found on PATH: its MCP registration is skipped (install it, then rerun)")
     steps = plan(tools_dir, browser=browser, cloudflared=cloudflared)
     wanted = registrations(tools_dir, present)
+    retired = retirements(home, present, tools_dir, {reg.name for reg in wanted}, out)
     if dry_run:
         for step in steps:
             out(f"would run: {step.text()}")
         if wants_browser(browser):
             out("would install Chromium for the global shed with its own Playwright")
+        for old in retired:
+            out(f"would run: {old.remove.text()}")
         for reg in wanted:
             out(f"would run: {reg.remove.text()}")
             out(f"would run: {reg.add.text()}")
@@ -362,6 +466,13 @@ def run_update(
         else:
             result = sh(step.cmd, step.args, cwd=SHED_ROOT, allow_failure=step.allow_failure)
             out(f"{step.label}: {'ok' if result.code == 0 else 'failed'}")
+    for old in retired:
+        why = remove_registration(old.remove)
+        if why is None:
+            out(f"{old.agent}: unregistered {old.name}: its group {old.group} no longer exists")
+        else:
+            failed = True
+            out(f"{old.agent}: failed to unregister {old.name}: {why}")
     for reg in wanted:
         sh(reg.remove.cmd, reg.remove.args, cwd=SHED_ROOT, allow_failure=True)
         added = sh(reg.add.cmd, reg.add.args, cwd=SHED_ROOT, allow_failure=True)
@@ -370,7 +481,7 @@ def run_update(
         else:
             failed = True
             out(f"{reg.agent}: failed to register {reg.name}: {added.stderr.strip() or added.stdout.strip()}")
-    linked = link_skills(skills_dir, skills_target)
+    linked = link_skills(skills_dir, skills_target, groups=skill_groups)
     for item in linked:
         out(f"skill {item.name}: {item.status}")
     out(f"{len(linked)} skills linked into {skills_target}")

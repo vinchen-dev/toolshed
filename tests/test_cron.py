@@ -5,6 +5,7 @@ import os
 import plistlib
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -19,8 +20,10 @@ from shed.cron import (
     agent_installed,
     agent_plist,
     cron_lock,
+    health,
     install_agent,
     is_due,
+    job_summary,
     load_jobs,
     parse_every,
     run_due,
@@ -28,8 +31,8 @@ from shed.cron import (
     summarize,
     uninstall_agent,
 )
+from shed.job_tools import JOB_TOOLS
 from shed.registry import SHED_ROOT
-from shed.scaffold import scaffold_tool
 from shed.version import current as shed_version
 
 BOOM = """
@@ -50,12 +53,11 @@ TOOL = Tool(name="boom", description="always crashes", input=Input, run=run)
 
 
 @pytest.fixture
-def tools_dir(tmp_path: Path) -> Path:
+def tools_dir(tmp_path: Path, feature_tree: Callable[..., Path]) -> Path:
     folder = tmp_path / "tools"
-    folder.mkdir()
-    scaffold_tool("echo-x", tools_dir=folder)
-    (folder / "boom").mkdir()
-    (folder / "boom" / "tool.py").write_text(BOOM, encoding="utf-8")
+    kit = feature_tree(folder, "kit", "echo-x")
+    (kit / "boom").mkdir()
+    (kit / "boom" / "tool.py").write_text(BOOM, encoding="utf-8")
     return folder
 
 
@@ -333,3 +335,65 @@ def test_agent_uses_the_global_shed_not_the_repo_venv(tmp_path: Path) -> None:
     assert shed_executable(path) == global_bin / "shed"
     with pytest.raises(ToolError, match="global `shed`"):
         shed_executable(str(venv_bin))
+
+
+def test_a_job_whose_feature_is_off_is_skipped_and_refused_when_named(
+    tools_dir: Path, tmp_path: Path, feature_tree: Callable[..., Path]
+) -> None:
+    feature_tree(tools_dir, "late", "late-x", starter=False)
+    store = RunStore(tmp_path / "runs")
+    late = Job(name="late", tool="late-x", every="1m", args={"text": "x"})
+    echo = Job(name="echo", tool="echo-x", every="1m", args={"text": "y"})
+    assert [r.job for r in run_due([late, echo], store, tools_dir=tools_dir)] == ["echo"]
+    assert [r.job for r in run_due([late, echo], store, force=True, tools_dir=tools_dir)] == ["echo"]
+    assert store.latest("late") is None
+    with pytest.raises(UsageError) as refused:
+        run_due([late, echo], store, force=True, only=["late"], tools_dir=tools_dir)
+    assert str(refused.value) == (
+        "late-x is in the late feature, which is off on this machine. "
+        "Switch it on with `shed features on late`."
+    )
+    assert health([late], store, tools_dir=tools_dir)["next_due"] is None
+    assert health([echo], store, tools_dir=tools_dir)["next_due"] is not None
+
+
+def test_cron_status_shows_a_job_whose_feature_is_off(tmp_path: Path) -> None:
+    cron = tmp_path / "cron.toml"
+    cron.write_text('[jobs.mentions]\ntool = "lark-inbox"\nevery = "5m"\n', encoding="utf-8")
+    out = shed({"SHED_CRON_FILE": str(cron), "SHED_STATE_DIR": str(tmp_path / "state")}, "cron")
+    line = next(line for line in out.stdout.splitlines() if line.startswith("mentions"))
+    assert "off: feature lark is off" in line and "shed features on lark" in line
+    data = json.loads(
+        shed(
+            {"SHED_CRON_FILE": str(cron), "SHED_STATE_DIR": str(tmp_path / "state")}, "cron", "--json"
+        ).stdout
+    )
+    assert data["jobs"][0]["off_feature"] == "lark"
+
+
+def test_forcing_a_named_job_whose_feature_is_off_from_the_cli_is_refused_and_records_nothing(
+    tmp_path: Path,
+) -> None:
+    cron = tmp_path / "cron.toml"
+    cron.write_text('[jobs.mentions]\ntool = "lark-inbox"\nevery = "5m"\n', encoding="utf-8")
+    env = {"SHED_CRON_FILE": str(cron), "SHED_STATE_DIR": str(tmp_path / "state")}
+    refused = shed(env, "cron", "run", "mentions", "--force")
+    assert refused.returncode == 2
+    assert refused.stderr.strip() == (
+        "error: lark-inbox is in the lark feature, which is off on this machine. "
+        "Switch it on with `shed features on lark`."
+    )
+    assert not (tmp_path / "state" / "runs" / "mentions").exists()
+    forced = shed(env, "cron", "run", "--force")
+    assert forced.returncode == 0 and "mentions" not in forced.stdout
+    assert not (tmp_path / "state" / "runs" / "mentions").exists()
+
+
+def test_a_job_summary_says_when_its_feature_is_off_and_gives_no_next_run(tmp_path: Path) -> None:
+    store = RunStore(tmp_path / "runs")
+    job = Job(name="late", tool="late-x", every="1m")
+    summary = job_summary(job, store, off={"late-x": "late"})
+    assert summary["off_feature"] == "late" and summary["next_due"] is None
+    assert job_summary(job, store)["off_feature"] is None
+    status = next(tool for tool in JOB_TOOLS if tool.name == "jobs-status")
+    assert status.version == "0.2.0"  # off_feature joined each job's summary

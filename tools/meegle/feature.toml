@@ -1,0 +1,4 @@
+title = "Meegle"
+description = "Meegle work item search and details"
+starter = false
+needs = []

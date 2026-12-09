@@ -1,0 +1,4 @@
+title = "Dev"
+description = "HTTP calls from saved profiles, local log reading and npm dependency audits"
+starter = true
+needs = []

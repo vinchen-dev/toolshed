@@ -4,7 +4,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,15 +17,20 @@ from shed.job_tools import JOB_TOOLS
 from shed.lib.errors import UsageError
 from shed.mcp_server import select_tools
 from shed.registry import SHED_ROOT, list_groups
-from shed.scaffold import scaffold_tool
 
-SERVER = StdioServerParameters(command=sys.executable, args=["-m", "shed.cli", "mcp"], cwd=SHED_ROOT)
+
+def server(*args: str) -> StdioServerParameters:
+    """`shed mcp` with these arguments, in this test's environment (the client's default would drop the
+    features list the test points at)."""
+    return StdioServerParameters(
+        command=sys.executable, args=["-m", "shed.cli", "mcp", *args], cwd=SHED_ROOT, env=dict(os.environ)
+    )
 
 
 @pytest.fixture
 async def session() -> AsyncIterator[ClientSession]:
     async with (
-        stdio_client(SERVER) as (read_stream, write_stream),
+        stdio_client(server()) as (read_stream, write_stream),
         ClientSession(read_stream, write_stream) as s,
     ):
         await s.initialize()
@@ -97,17 +102,16 @@ async def test_job_tools_read_and_run_the_cron_records(tmp_path: Path) -> None:
         assert isinstance(missing, types.CallToolResult) and missing.is_error
 
 
-def test_groups_are_the_tools_folders(tmp_path: Path) -> None:
+def test_groups_are_the_feature_folders(tmp_path: Path, feature_tree: Callable[..., Path]) -> None:
     tools = tmp_path / "tools"
-    scaffold_tool("grp/echo-a", tools_dir=tools)
-    scaffold_tool("grp/sub/echo-b", tools_dir=tools)
-    scaffold_tool("echo-c", tools_dir=tools)
-    assert list_groups(tools) == {"": ["echo-c"], "grp": ["echo-a"], "grp/sub": ["echo-b"]}
+    feature_tree(tools, "kit", "echo-a")
+    feature_tree(tools, "other", "echo-b", "echo-c")
+    assert list_groups(tools) == {"kit": ["echo-a"], "other": ["echo-b", "echo-c"]}
     job_names = [t.name for t in JOB_TOOLS]
-    assert [t.name for t in select_tools(["grp/sub", "jobs"], tools)] == ["echo-b", *job_names]
-    assert [t.name for t in select_tools(["grp/", "grp"], tools)] == ["echo-a"]
+    assert [t.name for t in select_tools(["other", "jobs"], tools)] == ["echo-b", "echo-c", *job_names]
+    assert [t.name for t in select_tools(["kit/", "kit"], tools)] == ["echo-a"]
     assert len(select_tools((), tools)) == 3 + len(JOB_TOOLS)
-    with pytest.raises(UsageError, match=r'Unknown group "nope" \(groups: grp, grp/sub, jobs\)'):
+    with pytest.raises(UsageError, match=r'Unknown group "nope" \(groups: kit, other, jobs\)'):
         select_tools(["nope"], tools)
 
 
@@ -119,9 +123,8 @@ def _shed(*args: str) -> subprocess.CompletedProcess[str]:
 def test_mcp_groups_command_lists_the_repo_folders() -> None:
     listed = _shed("mcp", "groups")
     assert listed.returncode == 0, listed.stderr
-    lines = listed.stdout.splitlines()  # only core and jobs exist on every device
-    core = "core: agent-watch, api-call, branch-diff, git-context, log-watch, npm-deps-check, version-stamp"
-    assert core in lines
+    lines = listed.stdout.splitlines()
+    assert "git: branch-diff, git-context, version-stamp" in lines
     assert "jobs: jobs-status, job-runs, job-result, job-run" in lines
     assert all(": " in line for line in lines)
     bad = _shed("mcp", "--group", "nope")
@@ -131,11 +134,7 @@ def test_mcp_groups_command_lists_the_repo_folders() -> None:
 
 @pytest.mark.anyio
 async def test_group_flags_limit_the_served_tools() -> None:
-    params = StdioServerParameters(
-        command=sys.executable,
-        args=["-m", "shed.cli", "mcp", "--group", "core", "--group", "jobs"],
-        cwd=SHED_ROOT,
-    )
+    params = server("--group", "git", "--group", "jobs")
     async with (
         stdio_client(params) as (read_stream, write_stream),
         ClientSession(read_stream, write_stream) as s,
@@ -143,12 +142,8 @@ async def test_group_flags_limit_the_served_tools() -> None:
         await s.initialize()
         names = [t.name for t in (await s.list_tools()).tools]
         assert names == [
-            "agent-watch",
-            "api-call",
             "branch-diff",
             "git-context",
-            "log-watch",
-            "npm-deps-check",
             "version-stamp",
             "jobs-status",
             "job-runs",
@@ -157,3 +152,105 @@ async def test_group_flags_limit_the_served_tools() -> None:
         ]
         missing = await s.call_tool("nope", {})
         assert isinstance(missing, types.CallToolResult) and missing.is_error
+
+
+def test_a_switched_off_feature_serves_no_tools_and_is_marked_off(
+    tmp_path: Path, feature_tree: Callable[..., Path]
+) -> None:
+    tools = tmp_path / "tools"
+    feature_tree(tools, "kit", "echo-a")
+    feature_tree(tools, "late", "echo-b", starter=False)
+    assert select_tools(["late"], tools) == []
+    assert [t.name for t in select_tools((), tools)] == ["echo-a", *(t.name for t in JOB_TOOLS)]
+    lines = _shed("mcp", "groups").stdout.splitlines()
+    assert "git: branch-diff, git-context, version-stamp" in lines
+    assert any(line.startswith("lark (off): lark-app-access, ") for line in lines)
+
+
+@pytest.mark.anyio
+async def test_job_run_for_a_job_whose_feature_is_off_is_an_error_with_the_switch_on_command(
+    tmp_path: Path,
+) -> None:
+    cron = tmp_path / "cron.toml"
+    cron.write_text('[jobs.mentions]\ntool = "lark-inbox"\nevery = "5m"\n')
+    env = {**os.environ, "SHED_CRON_FILE": str(cron), "SHED_STATE_DIR": str(tmp_path / "state")}
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "shed.cli", "mcp", "--group", "jobs"], cwd=SHED_ROOT, env=env
+    )
+    async with (
+        stdio_client(params) as (read_stream, write_stream),
+        ClientSession(read_stream, write_stream) as s,
+    ):
+        await s.initialize()
+        result = await s.call_tool("job-run", {"job": "mentions"})
+        assert isinstance(result, types.CallToolResult) and result.is_error
+        content = result.content[0]
+        assert isinstance(content, types.TextContent)
+        assert content.text == (
+            "job-run failed: lark-inbox is in the lark feature, which is off on this machine. "
+            "Switch it on with `shed features on lark`."
+        )
+        assert not (tmp_path / "state" / "runs" / "mentions").exists()
+
+
+@pytest.mark.anyio
+async def test_the_server_of_a_switched_off_feature_starts_and_offers_no_tools(tmp_path: Path) -> None:
+    features = tmp_path / "features.toml"
+    features.write_text('on = ["git"]\n')
+    env = {**os.environ, "SHED_FEATURES_FILE": str(features)}
+    served: dict[str, list[str]] = {}
+    for args in (["--group", "lark"], []):
+        params = StdioServerParameters(
+            command=sys.executable, args=["-m", "shed.cli", "mcp", *args], cwd=SHED_ROOT, env=env
+        )
+        async with (
+            stdio_client(params) as (read_stream, write_stream),
+            ClientSession(read_stream, write_stream) as s,
+        ):
+            await s.initialize()
+            served[" ".join(args)] = [t.name for t in (await s.list_tools()).tools]
+    assert served["--group lark"] == []
+    assert served[""] == ["branch-diff", "git-context", "version-stamp", *(t.name for t in JOB_TOOLS)]
+
+
+@pytest.mark.anyio
+async def test_a_running_server_refuses_a_tool_whose_feature_was_switched_off_after_it_started(
+    features_list: Path,
+) -> None:
+    params = server("--group", "git")
+    async with (
+        stdio_client(params) as (read_stream, write_stream),
+        ClientSession(read_stream, write_stream) as s,
+    ):
+        await s.initialize()
+        assert "git-context" in [t.name for t in (await s.list_tools()).tools]
+        features_list.write_text('on = ["dev"]\n')
+        assert [t.name for t in (await s.list_tools()).tools] == []
+        refused = await s.call_tool("git-context", {"commits": 1})
+        assert isinstance(refused, types.CallToolResult) and refused.is_error
+        text = refused.content[0].text if isinstance(refused.content[0], types.TextContent) else ""
+        assert text == (
+            "git-context is in the git feature, which is off on this machine. "
+            "Switch it on with `shed features on git`."
+        )
+
+
+@pytest.mark.anyio
+async def test_a_server_started_while_its_feature_was_off_serves_it_once_switched_on(
+    features_list: Path,
+) -> None:
+    features_list.write_text('on = ["dev"]\n')
+    async with (
+        stdio_client(server("--group", "git")) as (read_stream, write_stream),
+        ClientSession(read_stream, write_stream) as s,
+    ):
+        await s.initialize()
+        assert [t.name for t in (await s.list_tools()).tools] == []
+        features_list.write_text('on = ["git"]\n')
+        assert [t.name for t in (await s.list_tools()).tools] == [
+            "branch-diff",
+            "git-context",
+            "version-stamp",
+        ]
+        called = await s.call_tool("git-context", {"commits": 1})
+        assert isinstance(called, types.CallToolResult) and not called.is_error

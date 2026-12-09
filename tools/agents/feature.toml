@@ -1,0 +1,4 @@
+title = "Agents"
+description = "The Agents page: what each Claude Code and Codex session is doing, plus session usage and digests"
+starter = true
+needs = []

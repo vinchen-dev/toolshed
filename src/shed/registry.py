@@ -16,6 +16,7 @@ from shed.lib.errors import ShedError, UsageError
 SHED_ROOT = Path(__file__).resolve().parents[2]
 TOOLS_DIR = SHED_ROOT / "tools"
 TEMPLATE_DIR = TOOLS_DIR / "_template"
+MANIFEST = "feature.toml"  # marks a top-level tools/ folder as a feature
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 _PACKAGE = "shed_tools"
@@ -37,31 +38,56 @@ def _relative(folder: Path, root: Path) -> str:
     return "" if rel == Path(".") else rel.as_posix()
 
 
-def tool_dirs(tools_dir: Path = TOOLS_DIR) -> dict[str, Path]:
-    """Tool name to folder for every folder under tools/ that holds a tool.py, at any depth.
+def _feature_tools(feature: Path) -> list[Path]:
+    """The tool folders directly inside one feature folder; a tool nested deeper is refused."""
+    tools: list[Path] = []
+    for child in sorted(feature.iterdir()):
+        if _hidden(child):
+            continue
+        if (child / "tool.py").is_file():
+            tools.append(child)
+        elif any(child.rglob("tool.py")):
+            raise ShedError(
+                f"tools/{feature.name}/{child.name} holds a tool one level too deep; "
+                "tools sit directly inside a feature folder"
+            )
+    if tools and not (feature / MANIFEST).is_file():
+        raise ShedError(f"tools/{feature.name} holds tools but no {MANIFEST}")
+    return tools
 
-    A folder without a tool.py is a group and is searched further; a tool's own subfolders are not.
-    ``_``-prefixed folders (like _template) are skipped. Tool names must be unique across the tree.
+
+def tool_dirs(tools_dir: Path = TOOLS_DIR) -> dict[str, Path]:
+    """Tool name to folder for every tools/<feature>/<tool>/ that holds a tool.py.
+
+    A feature is a top-level folder with a feature.toml; its tools sit directly inside it. ``_``-prefixed
+    folders (like _template) are skipped. Tool names must be unique across the tree.
     """
     found: dict[str, Path] = {}
-
-    def walk(folder: Path) -> None:
-        for child in sorted(folder.iterdir()):
-            if _hidden(child):
-                continue
-            if not (child / "tool.py").is_file():
-                walk(child)
-            elif child.name in found:
+    if not tools_dir.is_dir():
+        return found
+    for feature in sorted(tools_dir.iterdir()):
+        if _hidden(feature):
+            continue
+        if (feature / "tool.py").is_file():
+            raise ShedError(
+                f"tools/{feature.name}/tool.py sits outside a feature; "
+                f"move it into tools/<feature>/{feature.name}/"
+            )
+        for child in _feature_tools(feature):
+            if child.name in found:
                 raise ShedError(
                     f'Tool "{child.name}" exists twice: tools/{_relative(found[child.name], tools_dir)} '
                     f"and tools/{_relative(child, tools_dir)}"
                 )
-            else:
-                found[child.name] = child
-
-    if tools_dir.is_dir():
-        walk(tools_dir)
+            found[child.name] = child
     return dict(sorted(found.items()))
+
+
+def feature_names(tools_dir: Path = TOOLS_DIR) -> list[str]:
+    """The top-level folders of tools/ that hold a feature.toml, in name order."""
+    if not tools_dir.is_dir():
+        return []
+    return sorted(f.name for f in tools_dir.iterdir() if not _hidden(f) and (f / MANIFEST).is_file())
 
 
 def list_tool_names(tools_dir: Path = TOOLS_DIR) -> list[str]:
@@ -69,22 +95,15 @@ def list_tool_names(tools_dir: Path = TOOLS_DIR) -> list[str]:
 
 
 def list_groups(tools_dir: Path = TOOLS_DIR) -> dict[str, list[str]]:
-    """Group folder (relative to tools/, "" for the top level) to the tools directly inside it."""
+    """Group (feature) name to the tools inside it, both in name order."""
     groups: dict[str, list[str]] = {}
     for name, folder in tool_dirs(tools_dir).items():
         groups.setdefault(_relative(folder.parent, tools_dir), []).append(name)
     return dict(sorted(groups.items()))
 
 
-def group_order(folder: str) -> tuple[int, str]:
-    """core first (it is on every device), then the other groups alphabetically, top-level tools last."""
-    if folder == "core" or folder.startswith("core/"):
-        return (0, folder.lower())
-    return (1, folder.lower()) if folder else (2, "")
-
-
 def tool_group(name: str, tools_dir: Path = TOOLS_DIR) -> str:
-    """The folder a tool sits in, relative to tools/: "" at the top level, "SN/autorunner" when nested."""
+    """The feature a tool sits in, e.g. "lark" for tools/lark/lark-send."""
     return _relative(_tool_dir(name, tools_dir).parent, tools_dir)
 
 

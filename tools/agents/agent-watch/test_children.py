@@ -184,7 +184,7 @@ def test_an_idle_session_with_a_stalled_command_stays_idle_and_the_command_is_fl
 
 def test_helper_processes_are_counted_and_a_tool_call_gets_the_process_it_started(home: Any) -> None:
     home.session(pid=4412)
-    home.process(5001, ago(hours=2), command="shed mcp --group core", ppid=4412)
+    home.process(5001, ago(hours=2), command="shed mcp --group git", ppid=4412)
     home.process(5002, ago(minutes=3), command="caffeinate -i -t 300", ppid=4412)
     slow = call("toolu_1", "Bash", command="make slow", timeout=600000)
     home.transcript([prompt(ago(minutes=8), "run the slow suite"), said(ago(minutes=7), "m1", slow)])

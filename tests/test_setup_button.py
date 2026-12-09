@@ -68,3 +68,26 @@ def test_the_button_refuses_off_a_mac_and_says_what_to_run_instead(tmp_path: Pat
     with pytest.raises(ToolError, match="works on a Mac only; run `uv run shed update`"):
         setup_button.run_setup(tmp_path / "state", tmp_path / "repo", "linux")
     assert not (tmp_path / "state").exists()
+
+
+def test_the_uninstall_script_runs_the_uninstall_for_the_ticked_pieces_from_the_checkout(
+    tmp_path: Path,
+) -> None:
+    fake(tmp_path / "bin", "uv")
+    (tmp_path / "tool shed").mkdir()
+    script = tmp_path / "uninstall.command"
+    script.write_text(setup_button.uninstall_script(tmp_path / "tool shed", "lark", ["mcp", "jobs"]))
+    env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "CALLS": str(tmp_path / "calls.log")}
+    subprocess.run(["/bin/zsh", str(script)], env=env, capture_output=True, timeout=30, check=False)
+    calls = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+    assert calls == ["uv run shed features uninstall lark --remove mcp --remove jobs"]
+
+
+def test_the_uninstall_button_refuses_off_a_mac_and_says_what_to_run_instead(tmp_path: Path) -> None:
+    with pytest.raises(ToolError) as refused:
+        setup_button.run_uninstall(tmp_path / "state", tmp_path / "repo", "linux", "lark", ["mcp"])
+    assert str(refused.value) == (
+        "The uninstall button opens Terminal, so it works on a Mac only; "
+        "run `uv run shed features uninstall lark` in the tool-shed folder instead."
+    )
+    assert not (tmp_path / "state").exists()

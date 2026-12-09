@@ -10,7 +10,7 @@ import sys
 import threading
 import urllib.error
 import urllib.request
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -104,34 +104,45 @@ def sections():
 """
 
 
-def tool_with_setup(tools_dir: Path, folder: str, setup: str) -> None:
-    """A tool at tools/<folder> whose setup.py holds `setup`."""
-    path = tools_dir / folder
-    path.mkdir(parents=True)
-    (path / "tool.py").write_text("", encoding="utf-8")
-    (path / "setup.py").write_text(setup, encoding="utf-8")
+Tree = Callable[..., Path]
+WithSetup = Callable[[Path, str, str], None]
+WithAgents = Callable[[Path, Mapping[str, object], str], Machine]
 
 
-def test_sections_tools_add_follow_shed_with_core_tools_first(tmp_path: Path) -> None:
+@pytest.fixture
+def tool_with_setup(feature_tree: Tree) -> WithSetup:
+    """Adds tools/<feature>/<tool> whose setup.py holds `setup`: tool_with_setup(tools, "kit/x", setup)."""
+
+    def build(tools_dir: Path, folder: str, setup: str) -> None:
+        feature, _, tool = folder.partition("/")
+        path = feature_tree(tools_dir, feature) / tool
+        path.mkdir()
+        (path / "tool.py").write_text("", encoding="utf-8")
+        (path / "setup.py").write_text(setup, encoding="utf-8")
+
+    return build
+
+
+def test_sections_tools_add_follow_shed_in_feature_order(tmp_path: Path, tool_with_setup: WithSetup) -> None:
     machine = fake_machine(tmp_path)
-    tool_with_setup(machine.tools_dir, "agent/alpha-kit", SECTION_SETUP.format(title="Alpha"))
-    tool_with_setup(machine.tools_dir, "core/zeta-kit", SECTION_SETUP.format(title="Zeta"))
+    tool_with_setup(machine.tools_dir, "zeta/zeta-kit", SECTION_SETUP.format(title="Zeta"))
+    tool_with_setup(machine.tools_dir, "alpha/alpha-kit", SECTION_SETUP.format(title="Alpha"))
     sections = setup_sections(machine)
-    assert [s.title for s in sections] == ["Shed", "Zeta", "Alpha"]
+    assert [s.title for s in sections] == ["Shed", "Alpha", "Zeta"]
     assert row(sections, "Zeta", "Piece").label == "set up"
 
 
 def test_a_setup_py_that_raises_or_cannot_import_is_one_failed_row_and_the_rest_still_show(
-    tmp_path: Path,
+    tmp_path: Path, tool_with_setup: WithSetup
 ) -> None:
     machine = fake_machine(tmp_path)
     tool_with_setup(
-        machine.tools_dir, "core/broken-kit", "def sections():\n    raise RuntimeError('no vault')\n"
+        machine.tools_dir, "kit/broken-kit", "def sections():\n    raise RuntimeError('no vault')\n"
     )
-    tool_with_setup(machine.tools_dir, "core/typo-kit", "import not_a_module_anywhere\n")
-    tool_with_setup(machine.tools_dir, "core/good-kit", SECTION_SETUP.format(title="Good"))
+    tool_with_setup(machine.tools_dir, "kit/typo-kit", "import not_a_module_anywhere\n")
+    tool_with_setup(machine.tools_dir, "kit/good-kit", SECTION_SETUP.format(title="Good"))
     tool_with_setup(
-        machine.tools_dir, "core/odd-kit", SECTION_SETUP.format(title="Odd").replace('"ok"', '"great"')
+        machine.tools_dir, "kit/odd-kit", SECTION_SETUP.format(title="Odd").replace('"ok"', '"great"')
     )
     sections = setup_sections(machine)
     assert [s.title for s in sections] == ["Shed", "broken-kit", "Good", "odd-kit", "typo-kit"]
@@ -207,22 +218,28 @@ def server(group: str) -> dict[str, object]:
     return {"type": "stdio", "command": "shed", "args": ["mcp", "--group", group], "env": {}}
 
 
-def with_agents(tmp_path: Path, claude: Mapping[str, object], codex: str) -> Machine:
-    """A machine with one core tool (so the shed registers tool-shed and tool-shed-jobs) and both agents."""
-    machine = fake_machine(tmp_path)
-    (machine.tools_dir / "core" / "echo-kit").mkdir(parents=True)
-    (machine.tools_dir / "core" / "echo-kit" / "tool.py").write_text("", encoding="utf-8")
-    (machine.home / ".claude").mkdir()
-    (machine.home / ".codex").mkdir()
-    (machine.home / ".claude.json").write_text(json.dumps(claude), encoding="utf-8")
-    (machine.home / ".codex" / "config.toml").write_text(codex, encoding="utf-8")
-    return machine
+@pytest.fixture
+def with_agents(feature_tree: Tree) -> WithAgents:
+    """Builds a machine with one tool in a kit feature (the shed registers tool-shed-kit and tool-shed-jobs)
+    and both agents holding the given configs: with_agents(tmp_path, claude_json, codex_toml)."""
+
+    def build(tmp_path: Path, claude: Mapping[str, object], codex: str) -> Machine:
+        machine = fake_machine(tmp_path)
+        (feature_tree(machine.tools_dir, "kit") / "echo-kit").mkdir()
+        (machine.tools_dir / "kit" / "echo-kit" / "tool.py").write_text("", encoding="utf-8")
+        (machine.home / ".claude").mkdir()
+        (machine.home / ".codex").mkdir()
+        (machine.home / ".claude.json").write_text(json.dumps(claude), encoding="utf-8")
+        (machine.home / ".codex" / "config.toml").write_text(codex, encoding="utf-8")
+        return machine
+
+    return build
 
 
 CODEX_BOTH = """
-[mcp_servers.tool-shed]
+[mcp_servers.tool-shed-kit]
 command = "shed"
-args = ["mcp", "--group", "core"]
+args = ["mcp", "--group", "kit"]
 
 [mcp_servers.tool-shed-jobs]
 command = "shed"
@@ -230,22 +247,24 @@ args = ["mcp", "--group", "jobs"]
 """
 
 
-def test_mcp_servers_registered_as_shed_update_would_are_set_up_in_both_agents(tmp_path: Path) -> None:
+def test_mcp_servers_registered_as_shed_update_would_are_set_up_in_both_agents(
+    tmp_path: Path, with_agents: WithAgents
+) -> None:
     claude = {
-        "mcpServers": {"tool-shed": server("core"), "tool-shed-jobs": server("jobs"), "other": server("x")}
+        "mcpServers": {"tool-shed-kit": server("kit"), "tool-shed-jobs": server("jobs"), "other": server("x")}
     }
     sections = setup_sections(with_agents(tmp_path, claude, CODEX_BOTH))
     in_claude = row(sections, "Shed", "MCP servers in Claude Code")
     assert (in_claude.state, in_claude.label) == ("ok", "2 of 2")
-    assert in_claude.cells["detail"] == "tool-shed, tool-shed-jobs in `~/.claude.json`"
+    assert in_claude.cells["detail"] == "tool-shed-kit, tool-shed-jobs in `~/.claude.json`"
     assert row(sections, "Shed", "MCP servers in Codex").label == "2 of 2"
 
 
 def test_a_missing_mcp_server_is_missing_and_one_running_something_else_needs_attention(
-    tmp_path: Path,
+    tmp_path: Path, with_agents: WithAgents
 ) -> None:
-    claude = {"mcpServers": {"tool-shed": server("core")}}
-    codex = CODEX_BOTH.replace('"jobs"]', '"core"]')
+    claude = {"mcpServers": {"tool-shed-kit": server("kit")}}
+    codex = CODEX_BOTH.replace('"jobs"]', '"kit"]')
     sections = setup_sections(with_agents(tmp_path, claude, codex))
     in_claude = row(sections, "Shed", "MCP servers in Claude Code")
     assert (in_claude.state, in_claude.label, in_claude.fix) == ("missing", "1 of 2", "shed update")
@@ -256,10 +275,10 @@ def test_a_missing_mcp_server_is_missing_and_one_running_something_else_needs_at
 
 
 def test_a_leftover_shed_server_needs_attention_and_its_fix_is_the_agents_remove_command(
-    tmp_path: Path,
+    tmp_path: Path, with_agents: WithAgents
 ) -> None:
     claude = {
-        "mcpServers": {"tool-shed": server("core"), "tool-shed-jobs": server("jobs"), "tool-shed-old": {}}
+        "mcpServers": {"tool-shed-kit": server("kit"), "tool-shed-jobs": server("jobs"), "tool-shed-old": {}}
     }
     codex = CODEX_BOTH + '\n[mcp_servers.tool-shed-old]\ncommand = "shed"\n'
     sections = setup_sections(with_agents(tmp_path, claude, codex))
@@ -271,7 +290,7 @@ def test_a_leftover_shed_server_needs_attention_and_its_fix_is_the_agents_remove
 
 
 def test_an_unreadable_agent_config_needs_attention_with_the_reason_and_the_other_rows_still_build(
-    tmp_path: Path,
+    tmp_path: Path, with_agents: WithAgents
 ) -> None:
     machine = with_agents(tmp_path, {}, "this is = not [toml")
     (machine.home / ".claude.json").write_text("{not json", encoding="utf-8")
@@ -287,16 +306,18 @@ def test_an_unreadable_agent_config_needs_attention_with_the_reason_and_the_othe
     assert row(sections, "Shed", "Dashboard agent").state == "missing"
 
 
-def test_no_token_or_secret_from_the_agents_config_reaches_any_row(tmp_path: Path) -> None:
+def test_no_token_or_secret_from_the_agents_config_reaches_any_row(
+    tmp_path: Path, with_agents: WithAgents
+) -> None:
     secret = "sk-ant-oat01-do-not-show"
     claude = {
         "oauthAccount": {"accessToken": secret},
         "mcpServers": {
-            "tool-shed": {**server("core"), "env": {"API_KEY": secret}},
+            "tool-shed-kit": {**server("kit"), "env": {"API_KEY": secret}},
             "tool-shed-jobs": server("jobs"),
         },
     }
-    codex = CODEX_BOTH + f'\n[mcp_servers.tool-shed.env]\nAPI_KEY = "{secret}"\n'
+    codex = CODEX_BOTH + f'\n[mcp_servers.tool-shed-kit.env]\nAPI_KEY = "{secret}"\n'
     shown = repr(setup_sections(with_agents(tmp_path, claude, codex)))
     assert secret not in shown
 
@@ -307,9 +328,13 @@ def skill(folder: Path) -> Path:
     return folder
 
 
-def test_skills_not_linked_are_missing_and_something_else_in_the_way_needs_attention(tmp_path: Path) -> None:
+def test_skills_not_linked_are_missing_and_something_else_in_the_way_needs_attention(
+    tmp_path: Path, feature_tree: Tree
+) -> None:
     machine = fake_machine(tmp_path)
-    alpha, beta = skill(machine.skills_dir / "core" / "alpha"), skill(machine.skills_dir / "beta")
+    feature_tree(machine.tools_dir, "kit")
+    feature_tree(machine.tools_dir, "box")
+    alpha, beta = skill(machine.skills_dir / "kit" / "alpha"), skill(machine.skills_dir / "box" / "beta")
     linked = machine.home / ".claude" / "skills"
     linked.mkdir(parents=True)
     (linked / "alpha").symlink_to(alpha, target_is_directory=True)
@@ -317,7 +342,7 @@ def test_skills_not_linked_are_missing_and_something_else_in_the_way_needs_atten
     assert (one.state, one.label, one.fix, one.cells["detail"]) == (
         "missing",
         "1 of 2",
-        "shed skills link",
+        "shed update",
         "not linked: beta",
     )
     (linked / "beta").symlink_to(beta, target_is_directory=True)
@@ -330,7 +355,9 @@ def test_skills_not_linked_are_missing_and_something_else_in_the_way_needs_atten
     assert blocked.cells["detail"] == "something else is at `~/.claude/skills/alpha`"
 
 
-def test_event_hooks_are_current_only_when_settings_hold_what_shed_update_would_write(tmp_path: Path) -> None:
+def test_event_hooks_are_current_only_when_settings_hold_what_shed_update_would_write(
+    tmp_path: Path, feature_tree: Tree
+) -> None:
     machine = fake_machine(tmp_path)
     settings = machine.home / ".claude" / "settings.json"
     settings.parent.mkdir()
@@ -338,8 +365,8 @@ def test_event_hooks_are_current_only_when_settings_hold_what_shed_update_would_
     assert (nothing_needed.state, nothing_needed.label) == ("ok", "current")
     assert nothing_needed.cells["detail"].startswith("none needed")
 
-    watcher = machine.tools_dir / "core" / "watcher"
-    watcher.mkdir(parents=True)
+    watcher = feature_tree(machine.tools_dir, "kit") / "watcher"
+    watcher.mkdir()
     (watcher / "tool.py").write_text("TOOL = None\nEVENT_HOOKS = ('Stop',)\n", encoding="utf-8")
     machine.cron_file.write_text('[jobs.watch]\ntool = "watcher"\nevery = "5m"\n', encoding="utf-8")
     stale = row(setup_sections(machine), "Shed", "Agent event hooks")
@@ -434,8 +461,8 @@ def test_chromium_is_not_here_without_playwright_and_unknown_when_its_browsers_l
     assert (broken.state, broken.label) == ("attention", "could not tell")
 
 
-def test_a_fully_set_up_machine_shows_every_shed_row_set_up(tmp_path: Path) -> None:
-    claude = {"mcpServers": {"tool-shed": server("core"), "tool-shed-jobs": server("jobs")}}
+def test_a_fully_set_up_machine_shows_every_shed_row_set_up(tmp_path: Path, with_agents: WithAgents) -> None:
+    claude = {"mcpServers": {"tool-shed-kit": server("kit"), "tool-shed-jobs": server("jobs")}}
     machine, env_root = global_shed_env(with_agents(tmp_path, claude, CODEX_BOTH))
     for name in ("uv", "cloudflared", "brew"):
         command(Path(machine.path), name)
@@ -630,7 +657,7 @@ def test_a_repo_venv_the_dashboard_cannot_read_needs_attention_instead_of_passin
 
 
 def test_error_text_shows_the_home_folder_as_tilde_and_leaves_a_longer_folder_name_alone(
-    tmp_path: Path,
+    tmp_path: Path, with_agents: WithAgents
 ) -> None:
     machine = with_agents(tmp_path, {}, CODEX_BOTH)
     config = machine.home / ".claude.json"
@@ -657,8 +684,10 @@ def test_the_skills_folder_is_read_when_the_page_is_built_not_when_the_shed_was_
     assert machine.skills_dir == tmp_path / "skills-here"
 
 
-def test_the_setup_tab_renders_a_section_a_tools_setup_py_adds(dashboard: UIServer) -> None:
-    tool_with_setup(dashboard.tools_dir, "core/kit-x", SECTION_SETUP.format(title="Kit"))
+def test_the_setup_tab_renders_a_section_a_tools_setup_py_adds(
+    dashboard: UIServer, tool_with_setup: WithSetup
+) -> None:
+    tool_with_setup(dashboard.tools_dir, "kit/kit-x", SECTION_SETUP.format(title="Kit"))
     body = fetch(f"{dashboard.url()}/setup")[1]
     assert "<h2>Kit <small>a note</small></h2>" in body
     assert '<td class="key">Piece</td><td><span class="pill ok">set up</span></td><td>x</td>' in body

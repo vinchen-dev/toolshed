@@ -120,11 +120,11 @@ def test_lines_are_counted_and_a_nul_byte_marks_a_binary_file(vault: Any, repo: 
 @pytest.mark.parametrize(
     ("path", "test"),
     [
-        ("tools/core/x/test_tool.py", True),
+        ("tools/git/x/test_tool.py", True),
         ("pkg/thing_test.go", True),
         ("web/app.test.ts", True),
         ("web/app.spec.js", True),
-        ("tools/core/x/conftest.py", True),
+        ("tools/git/x/conftest.py", True),
         ("tests/helpers.py", True),
         ("src/__tests__/a.js", True),
         ("src/testing.py", False),

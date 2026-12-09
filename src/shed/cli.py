@@ -10,8 +10,10 @@ import traceback
 import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from shutil import which
+from typing import TYPE_CHECKING, Any
 
+from shed import features
 from shed.args import describe_flags, format_flags, parse_tool_args
 from shed.cron import (
     AGENT_PLIST,
@@ -25,7 +27,7 @@ from shed.cron import (
     is_due,
     load_jobs,
     local_now,
-    next_due,
+    next_run,
     run_due,
     uninstall_agent,
 )
@@ -33,11 +35,14 @@ from shed.define import Tool, ToolContext
 from shed.job_tools import JOB_TOOLS, JOBS_GROUP
 from shed.lib.errors import EXIT_FAILURE, EXIT_OK, ShedError, ToolError, UsageError
 from shed.lib.output import render_result, to_json
-from shed.registry import list_groups, list_tool_names, load_all_tools, load_tool
+from shed.registry import TOOLS_DIR, list_groups, list_tool_names, load_all_tools, load_tool
 from shed.scaffold import scaffold_tool
 from shed.skills import CLAUDE_SKILLS_DIR, link_skills, list_skills
 from shed.tunnels import TunnelManager
 from shed.ui import DEFAULT_HOST, DEFAULT_PORT, serve_ui
+
+if TYPE_CHECKING:
+    from shed.setup_report import Machine
 
 JOB_WAIT_S = 120.0
 DASHBOARD_START_S = 20.0
@@ -51,7 +56,8 @@ Usage:
   shed <tool> [--flag value ...]  Run a tool; add --json for machine-readable output
   shed mcp [--group FOLDER ...]   Serve every tool over MCP (stdio), or only the tools in those tools/ folders
   shed mcp groups                 List the tools/ folders and what each holds ("jobs" is the job tools)
-  shed new [<folder>/]<name>      Scaffold a new tool from tools/_template, inside a group folder if given
+  shed new <feature>/<name>       Scaffold a new tool from tools/_template inside an existing feature
+  shed features [on|off <name> ...]  List the features, or switch them on or off for this machine
   shed skills                     List the skills in skills/ (prose guides for agents)
   shed skills link [--group FOLDER ...] [<dir>]  Symlink each skill (or a folder's) into ~/.claude/skills
   shed cron [--json]              Scheduled jobs (~/.config/shed/cron.toml): last run, next due, agent state
@@ -92,7 +98,8 @@ def help_text(tool: Tool[Any, Any]) -> str:
 
 
 def _cmd_list(json_mode: bool) -> None:
-    tools = load_all_tools()
+    off = features.off_tools()
+    tools = [tool for tool in load_all_tools() if tool.name not in off]
     group = {name: folder for folder, names in list_groups().items() for name in names}
     if json_mode:
         catalogue = [
@@ -108,7 +115,7 @@ def _cmd_list(json_mode: bool) -> None:
         _out(to_json(catalogue, compact=True))
         return
     if not tools:
-        _out("No tools yet. Run `shed new <name>` to create one.")
+        _out("No tools yet. Run `shed new <feature>/<name>` to create one.")
         return
     width = max(len(t.name) for t in tools)
     gwidth = max(len(group[t.name]) for t in tools)
@@ -123,6 +130,7 @@ def _cmd_list(json_mode: bool) -> None:
 
 
 def _cmd_run(name: str, argv: Sequence[str]) -> None:
+    features.require_tool_on(name)
     tool = load_tool(name)
     invocation = parse_tool_args(tool, argv)
     if invocation.help or invocation.params is None:
@@ -204,6 +212,7 @@ def _dashboard_up() -> bool:
 
 def _cron_status(jobs: Sequence[Any], store: RunStore, json_mode: bool) -> None:
     now = local_now()
+    off = features.off_tools()
     rows: list[dict[str, Any]] = []
     for job in jobs:
         latest = store.latest(job.name)
@@ -213,11 +222,12 @@ def _cron_status(jobs: Sequence[Any], store: RunStore, json_mode: bool) -> None:
                 "tool": job.tool,
                 "every": job.every,
                 "enabled": job.enabled,
+                "off_feature": off.get(job.tool),
                 "last": latest.started if latest else None,
                 "status": ("ok" if latest.ok else "FAILED") if latest else "never run",
                 "took_ms": latest.duration_ms if latest else None,
-                "due": is_due(job, latest, now),
-                "next": next_due(job, latest),
+                "due": job.tool not in off and is_due(job, latest, now),
+                "next": next_run(job, latest, off),
                 "summary": latest.summary if latest else "",
             }
         )
@@ -238,11 +248,11 @@ def _cron_status(jobs: Sequence[Any], store: RunStore, json_mode: bool) -> None:
                 r["name"] + ("" if r["enabled"] else " (off)"),
                 r["tool"],
                 r["every"],
-                r["status"],
+                f"off: feature {r['off_feature']} is off" if r["off_feature"] else r["status"],
                 r["last"].strftime("%Y-%m-%d %H:%M:%S") if r["last"] else "-",
                 f"{r['took_ms'] / 1000:.1f}s" if r["took_ms"] is not None else "-",
                 "due now" if r["due"] else (r["next"].strftime("%H:%M:%S") if r["next"] else "-"),
-                r["summary"][:60],
+                f"shed features on {r['off_feature']}" if r["off_feature"] else r["summary"][:60],
             ]
             for r in rows
         ]
@@ -470,10 +480,114 @@ def _cmd_ui(rest: Sequence[str]) -> None:
     serve_ui(host, port, schedule=schedule, open_browser=open_browser)
 
 
+FEATURES_USAGE = (
+    "Usage: shed features [on|off <feature> ...]\n"
+    "       shed features uninstall <feature> ... [--remove mcp|skills|hooks|jobs ...]"
+)
+
+
+def _machine() -> Machine:
+    from shed.setup_report import Machine
+
+    return Machine.here(TOOLS_DIR, STATE_DIR, CRON_FILE)
+
+
+def _feature_state(state: features.FeatureState, installed: bool) -> str:
+    if not state.on:
+        return "off, still installed" if installed else "off"
+    return f"on, needed by {', '.join(state.needed_by)}" if state.reason == "needed" else "on"
+
+
+def _list_features() -> None:
+    from shed.uninstall import installed
+
+    now, machine = features.choice(), _machine()
+    lines = [] if now.saved or now.broken else ["No choice saved yet: the starter set is on."]
+    labels = {
+        name: _feature_state(state, not state.on and bool(installed(state.feature, machine)))
+        for name, state in now.states.items()
+    }
+    width = max(map(len, labels), default=0)
+    swidth = max(map(len, labels.values()), default=0)
+    for name, state in now.states.items():
+        count = len(state.feature.tools)
+        tools = f"{count} tool{'s' if count != 1 else ''}"
+        row = f"{name.ljust(width)}  {labels[name].ljust(swidth)}  {tools.ljust(8)}"
+        lines.append(f"{row}  {state.feature.description}")
+    _out("\n".join([*lines, *now.problems]))
+
+
+def _unregistered(now: features.Choice, machine: Machine) -> bool:
+    """Whether a switched-on feature lacks its MCP server in an agent whose CLI is on PATH, as `shed update`
+    finds them; the Setup tab counts agents by home folder, as the dashboard's PATH lacks their CLIs."""
+    from shed.agent_configs import MCP_CONFIGS
+    from shed.uninstall import installed, unregistered
+
+    present = [agent for agent in MCP_CONFIGS if which(agent, path=machine.path)]
+    return any(unregistered(installed(now.states[name].feature, machine), present) for name in now.on())
+
+
+def _uninstall(args: Sequence[str]) -> int:
+    from shed.uninstall import uninstall
+
+    names: list[str] = []
+    remove: list[str] = []
+    it = iter(args)
+    for arg in it:
+        if arg == "--remove":
+            value = next(it, None)
+            if value is None or value.startswith("-"):
+                raise UsageError(FEATURES_USAGE)
+            remove.append(value)
+        elif arg.startswith("-"):
+            raise UsageError(FEATURES_USAGE)
+        else:
+            names.append(arg)
+    if not names:
+        raise UsageError(FEATURES_USAGE)
+    return EXIT_OK if uninstall(names, remove, _machine(), out=_out) else EXIT_FAILURE
+
+
+def _cmd_features(rest: Sequence[str]) -> int:
+    if not rest:
+        _list_features()
+        return EXIT_OK
+    action, names = rest[0], list(rest[1:])
+    if action == "uninstall":
+        return _uninstall(names)
+    if action not in ("on", "off") or not names or any(name.startswith("-") for name in names):
+        raise UsageError(FEATURES_USAGE)
+    from shed.uninstall import installed, summary
+
+    before = features.choice()
+    after = features.switch_on(names) if action == "on" else features.switch_off(names)
+    on = after.on()
+    off = [name for name in after.states if name not in on]
+    lines = [f"On: {', '.join(on) or 'none'}", f"Off: {', '.join(off) or 'none'}"]
+    lines += [
+        f"{name} is off too: nothing else needs it."
+        for name in before.on()
+        if name in off and name not in names
+    ]
+    machine = _machine()
+    if action == "on" and _unregistered(after, machine):
+        lines.append("Run `shed update` so Claude Code and Codex pick this up, then `shed start`.")
+    named_off = [name for name in names if name in after.states and name not in before.on()]
+    went_off = [name for name in before.on() if name in off]  # named or not; a non-feature is never on
+    for name in [*went_off, *named_off] if action == "off" else []:
+        if pieces := installed(after.states[name].feature, machine):
+            lines.append(
+                f"{name} is still installed ({summary(pieces)}). `shed features uninstall {name}` removes it."
+            )
+    _out("\n".join(lines))
+    return EXIT_OK
+
+
 def _cmd_mcp(rest: Sequence[str]) -> None:
     if list(rest) == ["groups"]:
+        off = set(features.off_tools().values())
         for folder, names in list_groups().items():
-            _out(f"{folder or '(top level)'}: {', '.join(names)}")
+            _out(f"{folder}{' (off)' if folder in off else ''}: {', '.join(names)}")
         _out(f"{JOBS_GROUP}: {', '.join(tool.name for tool in JOB_TOOLS)}")
         return
     groups, positional = _group_flags(rest, "Usage: shed mcp [--group FOLDER ...] | shed mcp groups")
@@ -495,14 +609,18 @@ def _dispatch(argv: list[str]) -> int:
 
             _out(f"shed {current()}")
         case "help":
+            if rest:
+                features.require_tool_on(rest[0])
             _out(help_text(load_tool(rest[0])) if rest else USAGE)
         case "list":
             _cmd_list("--json" in rest)
         case "mcp":
             _cmd_mcp(rest)
+        case "features":
+            return _cmd_features(rest)
         case "new":
             if not rest:
-                raise UsageError("Usage: shed new <name>")
+                raise UsageError("Usage: shed new <feature>/<name>")
             dest = scaffold_tool(rest[0])
             _out(f"Created {dest}\nEdit tool.py, then run: shed {dest.name} --help")
         case "skills":

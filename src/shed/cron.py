@@ -13,7 +13,7 @@ import re
 import time
 import tomllib
 import traceback
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -22,6 +22,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from shed.define import ToolContext
+from shed.features import off_message, off_tools
 from shed.lib.errors import ShedError, ToolError, UsageError
 from shed.lib.output import render_result, to_json
 from shed.lib.shell import sh
@@ -269,22 +270,35 @@ def run_summary(record: RunRecord) -> dict[str, Any]:
     }
 
 
-def job_summary(job: Job, store: RunStore, running: Collection[str] = ()) -> dict[str, Any]:
+def next_run(job: Job, latest: RunRecord | None, off: Mapping[str, str]) -> datetime | None:
+    """When the job runs next, or None while its feature is switched off (`off` maps tool to feature)."""
+    return None if job.tool in off else next_due(job, latest)
+
+
+def job_summary(
+    job: Job, store: RunStore, running: Collection[str] = (), off: Mapping[str, str] | None = None
+) -> dict[str, Any]:
+    """One job's state; `off` maps each tool in a switched-off feature to that feature, which never runs."""
     latest = store.latest(job.name)
+    off = off or {}
     return {
         "name": job.name,
         "tool": job.tool,
         "every": job.every,
         "enabled": job.enabled,
+        "off_feature": off.get(job.tool),
         "running": job.name in running,
-        "next_due": next_due(job, latest),
+        "next_due": next_run(job, latest, off),
         "runs": store.count(job.name),
         "latest": run_summary(latest) if latest else None,
     }
 
 
-def health(jobs: Sequence[Job], store: RunStore, running: Collection[str] = ()) -> dict[str, Any]:
+def health(
+    jobs: Sequence[Job], store: RunStore, running: Collection[str] = (), tools_dir: Path = TOOLS_DIR
+) -> dict[str, Any]:
     """The one-glance answer the strip and the MCP status share; failing beats running beats never run."""
+    off = off_tools(tools_dir)
     latest = {job.name: store.latest(job.name) for job in jobs}
     failing = [job.name for job in jobs if (r := latest[job.name]) and not r.ok]
     active = [job.name for job in jobs if job.name in running]
@@ -301,7 +315,7 @@ def health(jobs: Sequence[Job], store: RunStore, running: Collection[str] = ()) 
         state, headline = "ok", "All healthy"
     runs = [r for r in latest.values() if r]
     last = max(runs, key=lambda r: r.started) if runs else None
-    dues = [due for job in jobs if job.enabled and (due := next_due(job, latest[job.name]))]
+    dues = [due for job in jobs if job.enabled and (due := next_run(job, latest[job.name], off))]
     return {
         "state": state,
         "headline": headline,
@@ -323,14 +337,20 @@ def run_due(
     only: Sequence[str] = (),
     tools_dir: Path = TOOLS_DIR,
 ) -> list[RunRecord]:
-    """Run every enabled job that is due (or every named job when forced) and save the records."""
+    """Run every enabled job that is due (or every named job when forced) and save the records.
+
+    A job whose tool's feature is switched off never runs: it is skipped, and naming it is refused."""
     now = now or local_now()
     unknown = sorted(set(only) - {job.name for job in jobs})
     if unknown:
         raise UsageError(f"unknown job(s): {', '.join(unknown)}. Run `shed cron` to list them.")
+    off = off_tools(tools_dir) if jobs else {}
+    for job in jobs:
+        if job.name in only and job.tool in off:
+            raise UsageError(off_message(job.tool, off[job.tool]))
     records: list[RunRecord] = []
     for job in jobs:
-        if only and job.name not in only:
+        if (only and job.name not in only) or job.tool in off:
             continue
         if not job.enabled and not force:
             continue

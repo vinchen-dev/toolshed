@@ -55,9 +55,7 @@ def everything_installed(vault: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     (claude / "skills" / "graphify" / "SKILL.md").write_text("# graphify\n", encoding="utf-8")
     (claude / "CLAUDE.md").write_text("# Knowledge Graph\nx\n\n# Vault Recall\ny\n", encoding="utf-8")
     for name in ("obsidian-audit", "obsidian-recall"):
-        (claude / "skills" / name).symlink_to(
-            vault.skills / "core" / "vault" / name, target_is_directory=True
-        )
+        (claude / "skills" / name).symlink_to(vault.skills / "vault" / name, target_is_directory=True)
 
 
 def test_a_fully_set_up_vault_shows_every_piece_set_up_and_the_registry_versions(
@@ -123,7 +121,7 @@ def test_vault_skills_not_linked_are_missing_with_that_agents_link_command_and_a
     codex = row(sections(), "Vault", "Vault skills, Codex")
     assert (codex.state, codex.label, codex.fix) == ("missing", "0 of 2", "shed skills link ~/.agents/skills")
     (agents / "obsidian-recall").symlink_to(
-        vault.skills / "core" / "vault" / "obsidian-recall", target_is_directory=True
+        vault.skills / "vault" / "obsidian-recall", target_is_directory=True
     )
     blocked = row(sections(), "Vault", "Vault skills, Codex")
     assert (blocked.state, blocked.label, blocked.fix) == ("attention", "1 of 2", "")

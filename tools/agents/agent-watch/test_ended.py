@@ -51,7 +51,7 @@ def test_an_ended_session_counts_the_subagents_and_commands_its_last_turn_starte
 
 def test_the_activity_line_is_cut_to_max_chars(home: Any) -> None:
     home.session(pid=4412)
-    long = call("toolu_1", "Bash", command="uv run pytest tools/core/agent-watch --maxfail=1 -q")
+    long = call("toolu_1", "Bash", command="uv run pytest tools/agents/agent-watch --maxfail=1 -q")
     home.transcript([prompt(ago(minutes=2), "go"), said(ago(seconds=10), "m1", long)])
     [session] = home.run(max_chars=12).sessions
     assert session.activity is not None and len(session.activity) <= 12

@@ -72,7 +72,7 @@ def test_no_shipped_doc_names_the_retired_command_outside_its_history() -> None:
 
 
 def test_the_six_vault_skills_ship_with_their_name_a_description_and_no_retired_command() -> None:
-    skills = SHED_ROOT / "skills" / "core" / "vault"
+    skills = SHED_ROOT / "skills" / "vault"
     names = sorted(folder.name for folder in skills.iterdir() if folder.is_dir())
     assert names == [
         "obsidian-audit",
@@ -96,7 +96,7 @@ _FLAG = re.compile(r"(?<![\w-])(-{1,2}[A-Za-z][\w-]*)")
 
 def _shipped_texts() -> dict[str, str]:
     paths = [
-        *sorted((SHED_ROOT / "skills" / "core" / "vault").glob("*/SKILL.md")),
+        *sorted((SHED_ROOT / "skills" / "vault").glob("*/SKILL.md")),
         *sorted(SHIPPED.glob("*.md")),
     ]
     return {str(path.relative_to(SHED_ROOT)): path.read_text(encoding="utf-8") for path in paths}
@@ -125,7 +125,7 @@ def test_the_skills_are_prose_with_no_short_flags_shell_pipelines_or_heredocs() 
 
 def test_no_shipped_doc_or_skill_names_the_old_group_folders() -> None:
     for name, text in _shipped_texts().items():
-        assert "tools/vault/" not in text and "skills/vault/" not in text, name
+        assert "tools/core/vault/" not in text and "skills/core/vault/" not in text, name
 
 
 def test_the_shipped_runbook_holds_both_directive_blocks_for_vault_setup() -> None:

@@ -1,0 +1,4 @@
+title = "Lark"
+description = "Lark approvals, docs, Bitable, files, your inbox, and sending to your send list"
+starter = false
+needs = ["sls"]

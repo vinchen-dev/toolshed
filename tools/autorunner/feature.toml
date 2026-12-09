@@ -1,0 +1,4 @@
+title = "Autorunner"
+description = "BDO session hang and relogin reports from the autorunner's logs"
+starter = false
+needs = ["sls"]

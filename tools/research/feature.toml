@@ -1,0 +1,4 @@
+title = "Research"
+description = "Product and social searches, and page fetches in a real browser, without accounts"
+starter = true
+needs = []

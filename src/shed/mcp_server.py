@@ -12,6 +12,7 @@ from mcp.server.stdio import stdio_server
 from pydantic import ValidationError
 
 from shed.define import Tool, ToolContext
+from shed.features import off_message, off_tools
 from shed.job_tools import JOB_TOOLS, JOBS_GROUP
 from shed.lib.errors import ShedError, UsageError
 from shed.lib.output import to_json
@@ -21,10 +22,16 @@ SERVER_NAME = "tool-shed"
 SERVER_VERSION = "0.1.0"
 
 
-def select_tools(groups: Sequence[str] = (), tools_dir: Path = TOOLS_DIR) -> list[Tool[Any, Any]]:
-    """Every tool, or only the tools directly inside the named tools/ folders; "jobs" adds the job tools."""
+def select_tools(
+    groups: Sequence[str] = (), tools_dir: Path = TOOLS_DIR, *, include_off: bool = False
+) -> list[Tool[Any, Any]]:
+    """Every switched-on tool, or only those in the named features; "jobs" adds the job tools.
+
+    A switched-off feature serves nothing, so a registration kept while it is off never shows as failed.
+    ``include_off`` keeps them, for a server that checks the switch on each request instead."""
+    off = {} if include_off else off_tools(tools_dir)
     if not groups:
-        return load_all_tools(tools_dir) + list(JOB_TOOLS)
+        return [tool for tool in load_all_tools(tools_dir) if tool.name not in off] + list(JOB_TOOLS)
     folders = list_groups(tools_dir)
     chosen: dict[str, Tool[Any, Any]] = {}
     for group in groups:
@@ -32,7 +39,7 @@ def select_tools(groups: Sequence[str] = (), tools_dir: Path = TOOLS_DIR) -> lis
         if key == JOBS_GROUP:
             chosen.update((tool.name, tool) for tool in JOB_TOOLS)
         elif key and key in folders:
-            chosen.update((name, load_tool(name, tools_dir)) for name in folders[key])
+            chosen.update((name, load_tool(name, tools_dir)) for name in folders[key] if name not in off)
         else:
             known = ", ".join([*(name for name in folders if name), JOBS_GROUP])
             raise UsageError(f'Unknown group "{group}" (groups: {known})')
@@ -48,13 +55,14 @@ async def serve_mcp(groups: Sequence[str] = ()) -> None:
 
     Only protocol traffic touches stdout; tool logs go to stderr.
     """
-    tools = select_tools(groups)
+    tools = select_tools(groups, include_off=True)  # the switch is checked per request, both ways
     by_name = {tool.name: tool for tool in tools}
     ctx = ToolContext(cwd=Path.cwd(), log=lambda message: print(message, file=sys.stderr))
 
     async def on_list_tools(
         _request: ServerRequestContext[Any], _params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
+        off = off_tools()
         return types.ListToolsResult(
             tools=[
                 types.Tool.model_validate(
@@ -66,6 +74,7 @@ async def serve_mcp(groups: Sequence[str] = ()) -> None:
                     }
                 )
                 for t in tools
+                if t.name not in off
             ]
         )
 
@@ -75,6 +84,8 @@ async def serve_mcp(groups: Sequence[str] = ()) -> None:
         tool = by_name.get(params.name)
         if tool is None:
             return _error(f"Unknown tool: {params.name}")
+        if feature := off_tools().get(tool.name):  # switched off since this server started
+            return _error(off_message(tool.name, feature))
         try:
             model = tool.input.model_validate(params.arguments or {})
         except ValidationError as exc:

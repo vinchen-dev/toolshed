@@ -21,7 +21,7 @@ AGENTS = {
 }
 LINK_COMMAND = {"claude": "shed skills link", "codex": "shed skills link ~/.agents/skills"}
 DIRECTIVES = ("Knowledge Graph", "Vault Recall")
-SKILL_GROUP = "core/vault"
+SKILL_GROUP = "vault"
 STALE_AFTER = 86400  # an export older than the repo's HEAD commit by more than a day is stale
 _TOP_ENTRY = re.compile(r"^###\s+(\d+\.\d+\.\d+)\b", re.M)
 _TYPE_ROW = re.compile(r"^\|\s*`(?P<folder>[a-z-]+)/`\s*\|[^|]*\|(?P<tags>[^|]*)\|", re.M)
@@ -109,7 +109,7 @@ def docs_findings() -> list[str]:
         if declared and declared != {kind: TAGS[kind] for kind in TYPES}:
             found.append(
                 "FORMAT.md's Note Types table and the vault tools' built-in types differ "
-                f"(FORMAT: {declared}); update tools/core/vault/vault-recall/model.py"
+                f"(FORMAT: {declared}); update tools/vault/vault-recall/model.py"
             )
     runbook = _frontmatter(docs / kit.RUNBOOK)
     expect(f"{kit.RUNBOOK} doc_version", runbook.get("doc_version"), setup)
