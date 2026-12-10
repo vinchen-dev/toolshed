@@ -53,8 +53,10 @@ def node_item(
     node: tuple[str, str] = ("node_cr", "Code Review"),
     owners: list[str] | None = None,
     updated: int = NOW - HOUR,
+    ahead: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, Any]:
-    """A node-flow work item whose current node is `node`, owned by `owners` (the owner by default)."""
+    """A node-flow work item whose current node is `node`, owned by `owners` (the owner by default). `ahead`
+    are nodes not reached yet that the owner also owns, such as the end node Done."""
     held = [OWNER] if owners is None else owners
     return {
         "id": id_,
@@ -66,6 +68,7 @@ def node_item(
         "owners": held,
         "archived": False,
         "updated": updated,
+        "ahead": list(ahead),
     }
 
 
@@ -135,33 +138,37 @@ class FakeMeegle:
         self.items.pop((one["space"], one["id"]))
 
     def todo(self) -> list[dict[str, Any]]:
-        """The owner's to-do as `list_todo` lists it: work items they own a current step of, not finished."""
+        """The owner's to-do as `list_todo` lists it: work items they own a current step of, not finished,
+        and one more row for each node ahead they own, listed first as Meegle did on 2026-12-10."""
         out = []
         for one in self.items.values():
-            if OWNER not in one["owners"] or one["archived"] or one["space"] not in self.spaces:
+            if one["archived"] or one["space"] not in self.spaces:
                 continue
             node = one.get("node")
-            out.append(
-                {
-                    "work_item_info": {
-                        "work_item_id": one["id"],
-                        "work_item_type_key": one["type"],
-                        "work_item_name": one["name"],
-                    },
-                    "project_key": one["space"],
-                    "project_name": self.spaces[one["space"]]["name"],
-                    "schedule": {"start_time": "", "end_time": ""},
-                    "node_info": {
-                        "node_name": node[1] if node else "",
-                        "node_state_key": f"node_state_{node[0]}_{one['id']}" if node else "",
-                    },
-                    "state_info": {
-                        "start_state_key_name": "" if node else STATES[one["state"]],
-                        "end_state_key_name": "",
-                    },
-                }
-            )
+            out.extend(self._row(one, ahead) for ahead in one.get("ahead", []))
+            if OWNER in one["owners"]:
+                out.append(self._row(one, node))
         return out
+
+    def _row(self, one: dict[str, Any], node: tuple[str, str] | None) -> dict[str, Any]:
+        return {
+            "work_item_info": {
+                "work_item_id": one["id"],
+                "work_item_type_key": one["type"],
+                "work_item_name": one["name"],
+            },
+            "project_key": one["space"],
+            "project_name": self.spaces[one["space"]]["name"],
+            "schedule": {"start_time": "", "end_time": ""},
+            "node_info": {
+                "node_name": node[1] if node else "",
+                "node_state_key": f"node_{node[0]}_{one['id']}" if node else "",
+            },
+            "state_info": {
+                "start_state_key_name": "" if node else STATES[one["state"]],
+                "end_state_key_name": "",
+            },
+        }
 
     def brief(self, space: str, item_id: str) -> dict[str, Any] | str:
         """`get_workitem_brief`, or the error text Meegle gives for a work item it won't show."""

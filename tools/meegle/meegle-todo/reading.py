@@ -8,7 +8,7 @@ and last-change times) is asked in one more session, only when it is due.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -92,6 +92,17 @@ def finished(step: str) -> bool:
     return bool(DONE.search(step))
 
 
+def _one_per_item(found: Iterable[Found]) -> list[Found]:
+    """One entry per work item, in the order listed. A node flow is listed once per node the owner holds,
+    its end node Done included before it is reached, so an unfinished step wins over a finished one."""
+    kept: dict[str, Found] = {}
+    for one in found:
+        before = kept.get(one.key)
+        if before is None or (finished(before.step) and not finished(one.step)):
+            kept[one.key] = one
+    return list(kept.values())
+
+
 def link(simple_name: str, type_key: str, item_id: int) -> str:
     return f"https://{DOMAIN}/{simple_name}/{type_key}/detail/{item_id}"
 
@@ -145,7 +156,7 @@ class Reader:
                 break
         else:
             self._check_last_page(len(pages), total)
-        return [self._found(row, held_times) for row in rows]
+        return _one_per_item(self._found(row, held_times) for row in rows)
 
     def _check_last_page(self, pages: int, total: Any) -> None:
         """Every page came back full: at the page bound that is a note, before it the read stopped early."""

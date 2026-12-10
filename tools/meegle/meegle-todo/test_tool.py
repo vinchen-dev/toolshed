@@ -183,6 +183,33 @@ def test_a_work_item_whose_step_moved_on_is_not_announced(world: Any) -> None:
     assert [c.announced for c in todo.changes] == [False, False, False]
 
 
+def test_a_node_item_also_listed_for_its_end_node_is_announced_at_its_current_step(world: Any) -> None:
+    world.meegle.put(node_item(1, "Master item"))
+    begun(world)
+    world.meegle.put(
+        node_item(
+            16727704, "Transaction totals", node=("started", "Story Planning"), ahead=(("end", "Done"),)
+        )
+    )
+
+    todo, _ = world.run(notify=True)
+
+    assert [title for _, title, _ in fakes.alerts(world)] == ["Assigned to you: Transaction totals"]
+    assert [(i.name, i.step) for i in todo.items] == [
+        ("Master item", "Code Review"),
+        ("Transaction totals", "Story Planning"),
+    ]
+    assert todo.moved_on == 0
+
+
+def test_a_node_item_listed_only_for_its_end_node_is_left_off(world: Any) -> None:
+    world.meegle.put(node_item(1, "QA has it", owners=[fakes.OTHER], ahead=(("end", "Done"),)))
+
+    todo, _ = world.run()
+
+    assert todo.items == []
+
+
 def test_a_work_item_that_can_no_longer_be_read_is_announced_as_no_longer_assigned(world: Any) -> None:
     gone = state_item(1, "Deleted task")
     world.meegle.put(gone)
