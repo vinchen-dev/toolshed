@@ -124,14 +124,17 @@ def dumps(document: dict[str, Any]) -> str:
 
 
 def save(document: dict[str, Any]) -> None:
-    """Write the whole document, swapped in at once so a reader never sees half a file."""
-    path = settings_path()
+    """Write the whole Lark settings document, swapped in at once so a reader never sees half a file."""
+    write(settings_path(), document, "Lark settings")
+
+
+def write(path: Path, document: dict[str, Any], name: str) -> None:
+    """Write a whole TOML settings document to `path`, swapped in at once; `name` names it in an error."""
     try:
         text = dumps(document)
     except _Unwritable as exc:
         raise ToolError(
-            f"The Lark settings in {path} hold a value the page cannot write back ({exc}); "
-            "edit the file by hand"
+            f"The {name} in {path} hold a value the page cannot write back ({exc}); edit the file by hand"
         ) from exc
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -145,4 +148,4 @@ def save(document: dict[str, Any]) -> None:
             raise
     except OSError as exc:
         why = exc.strerror or type(exc).__name__
-        raise ToolError(f"Could not save the Lark settings to {path} ({why})") from exc
+        raise ToolError(f"Could not save the {name} to {path} ({why})") from exc

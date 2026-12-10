@@ -1,16 +1,13 @@
-"""Mention alerts: what one says, how several are combined, and the order they are posted in."""
+"""Mention alerts: what one says on its own and inside a combined alert. The batching beside lark-send
+decides how several are combined and the order they are posted in."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
 from shed.lib.manila import MANILA
 
-SINGLE_MAX = 3
-PER_MESSAGE = 10
-MESSAGES_PER_RUN = 3
 SENDER_WIDTH = 30
 GROUP_WIDTH = 50
 LINK = "https://applink.larksuite.com/client/chat/open?openChatId="
@@ -75,40 +72,6 @@ class Unreadable:
 Alert = Found | Unreadable
 
 
-def batches(alerts: Sequence[Alert], cap: int) -> list[list[Alert]]:
-    """The mentions split into combined alerts: at most PER_MESSAGE each, and never past the text cap."""
-    out: list[list[Alert]] = []
-    size = 0
-    for one in alerts:
-        length = len(one.entry()) + 2
-        if not out or len(out[-1]) >= PER_MESSAGE or size + length > cap:
-            out.append([])
-            size = 0
-        out[-1].append(one)
-        size += length
-    return out
-
-
-def announce(
-    alerts: Sequence[Alert],
-    cap: int,
-    post: Callable[[str, str], None],
-    done: Callable[[list[Alert]], None],
-) -> int:
-    """Post this run's mention alerts and return how many messages that took.
-
-    `done` is told which mentions a message covered as soon as it is posted, so a run that stops midway
-    has recorded exactly what the owner was told.
-    """
-    if len(alerts) <= SINGLE_MAX:
-        for one in alerts:
-            post(one.title(), one.text())
-            done([one])
-        return len(alerts)
-    posted = 0
-    for batch in batches(alerts, cap)[:MESSAGES_PER_RUN]:
-        heading = f"{len(batch)} new mention{'' if len(batch) == 1 else 's'}"
-        post(heading, "\n\n".join(one.entry() for one in batch))
-        done(batch)
-        posted += 1
-    return posted
+def heading(count: int) -> str:
+    """The title of a combined mention alert."""
+    return f"{count} new mention{'' if count == 1 else 's'}"

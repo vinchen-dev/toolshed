@@ -48,7 +48,7 @@ FEATURES: dict[str, tuple[list[str], bool, list[str]]] = {
     "dev": (["api-call", "log-watch", "npm-deps-check"], True, []),
     "git": (["branch-diff", "git-context", "version-stamp"], True, []),
     "lark": (LARK_TOOLS, False, ["sls"]),
-    "meegle": (["meegle-item", "meegle-search"], False, []),
+    "meegle": (["meegle-item", "meegle-search", "meegle-todo"], False, ["lark"]),
     "research": (["browser-fetch", "product-search", "social-search"], True, []),
     "sls": (["deployed-version", "error-trace", "sls-csv", "sls-login", "sls-logs"], False, []),
     "vault": (sorted(VAULT_TOOLS), True, []),

@@ -102,3 +102,16 @@ def test_a_save_that_cannot_finish_leaves_the_old_file_whole(
     )
     assert settings_file.read_bytes() == before
     assert [path.name for path in settings_file.parent.iterdir()] == ["lark.toml"]
+
+
+def test_another_tools_settings_are_written_to_their_own_file_under_their_own_name(tmp_path: Path) -> None:
+    other = tmp_path / "shed" / "meegle.toml"
+
+    settings.write(other, {"alerts": False, "left_out_spaces": []}, "Meegle settings")
+
+    assert tomllib.loads(other.read_text()) == {"alerts": False, "left_out_spaces": []}
+    with pytest.raises(ToolError) as caught:
+        settings.write(other, {"when": object()}, "Meegle settings")
+    assert str(caught.value).startswith(
+        f"The Meegle settings in {other} hold a value the page cannot write back"
+    )

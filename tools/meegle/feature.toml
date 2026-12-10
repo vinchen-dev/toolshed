@@ -1,4 +1,4 @@
 title = "Meegle"
-description = "Meegle work item search and details"
+description = "Meegle work item search and details, and your to-do with assignment alerts"
 starter = false
-needs = []
+needs = ["lark"]

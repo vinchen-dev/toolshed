@@ -258,8 +258,11 @@ class _Check:
             records.save(self.record)
             self.announced += len(batch)
 
-        cap = load_tool_module("lark-send").TEXT_CAP
-        self.posted = alerts.announce([*self.found, *self.unreadable], cap, post, done)
+        send_module = load_tool_module("lark-send")
+        batching = importlib.import_module(f"{send_module.__package__}.batching")
+        self.posted = batching.announce(
+            [*self.found, *self.unreadable], send_module.TEXT_CAP, post, done, alerts.heading
+        )
 
     def _inbox(self, why_not: str) -> Inbox:
         entries = self.record.entries
