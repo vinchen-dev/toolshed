@@ -145,6 +145,16 @@ def test_a_session_whose_process_is_gone_is_gone_mid_turn_and_ended_after_a_fini
     assert [s.state for s in home.run().sessions] == ["gone"]
 
 
+def test_a_gone_session_leaves_the_list_an_hour_after_its_last_sign_of_life(home: Any) -> None:
+    home.transcript(reading(ago(minutes=59)), written=ago(minutes=59))
+    assert [session.state for session in home.run().sessions] == ["gone"]
+    home.transcript(reading(ago(minutes=61)), written=ago(minutes=61))
+    report = home.run()
+    assert report.sessions == [] and report.attention == 0
+    home.transcript(finished(ago(minutes=61)), written=ago(minutes=61))
+    assert [session.state for session in home.run().sessions] == ["ended"]
+
+
 def test_an_ended_session_stays_for_the_retention_period_as_one_row(home: Any) -> None:
     home.transcript(finished(ago(hours=5)), written=ago(hours=5))
     [session] = home.run().sessions

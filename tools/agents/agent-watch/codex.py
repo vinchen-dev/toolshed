@@ -142,7 +142,7 @@ def _judge(rollout: Rollout, proc: Proc | None, scan: Scan) -> states.Verdict | 
     quiet = (scan.now - last).total_seconds() if last else scan.retain_s + 1
     if turn and turn.ended is None:
         if proc is None and scan.procs_known and quiet > scan.stall_after_s:
-            return states.gone(scan.now, last, turn) if quiet <= scan.retain_s else None
+            return states.gone(scan.now, last, turn) if quiet <= min(scan.retain_s, states.GONE_S) else None
         return states.judge_session(
             now=scan.now,
             last_sign=last,

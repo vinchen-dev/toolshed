@@ -249,6 +249,8 @@ def _claude_session(
     in_progress = [agent_id for _, agent_id, _ in delegated.unfinished]
     alive = delegated.working(behind) if open_turn else (delegated.working(in_progress) or None)
     verdict = _judge(record, open_turn, pending, last_sign, vouched, name, shells, idle_label, alive, scan)
+    if verdict.state == "gone" and last_sign and (scan.now - last_sign).total_seconds() > states.GONE_S:
+        return None  # cut off long ago: there is nothing left to attend to
     in_turn = verdict.state in ("working", "stalled", "needs-input", "gone")
     question = next((call for call in pending if call.name == states.QUESTION_TOOL), None)
     shown = question or (pending[0] if pending else None)

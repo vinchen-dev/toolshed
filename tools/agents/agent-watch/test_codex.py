@@ -49,6 +49,13 @@ def test_a_codex_session_is_named_after_its_thread_when_the_index_has_one(home: 
     assert [session.name for session in home.run().sessions] == ["Tidy the changelog"]
 
 
+def test_a_gone_codex_session_leaves_the_list_after_an_hour(home: Any) -> None:
+    home.rollout(CID, [*codex_turn(ago(minutes=70)), codex_call(ago(minutes=59))], started=ago(minutes=70))
+    assert states(home) == ["gone"]
+    home.rollout(CID, [*codex_turn(ago(minutes=70)), codex_call(ago(minutes=61))], started=ago(minutes=70))
+    assert states(home) == []
+
+
 def test_a_quiet_codex_turn_is_gone_without_a_process_and_stalled_with_one(home: Any) -> None:
     home.rollout(CID, [*codex_turn(ago(minutes=20)), codex_call(ago(minutes=12))], started=ago(minutes=20))
     assert states(home) == ["gone"]

@@ -71,6 +71,10 @@ def idle(now: datetime, last_sign: datetime | None) -> Verdict:
     return Verdict("idle", f"Idle for {brief(_quiet(now, last_sign))}.")
 
 
+GONE_S = 3600
+"""How long a session cut off mid-turn stays on the list: long enough to be seen, and no longer."""
+
+
 def gone(now: datetime, last_sign: datetime | None, turn: Turn) -> Verdict:
     """A session whose process disappeared in the middle of a turn."""
     since = turn.started.astimezone(MANILA).strftime("%H:%M")

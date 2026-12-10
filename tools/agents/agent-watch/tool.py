@@ -83,7 +83,11 @@ class Input(BaseModel):
     window: str = Field(
         "30m", description="How long finished and gone subagents and commands stay on the list: 10m, 30m, 2h"
     )
-    retain: str = Field("1d", description="How long ended and gone sessions stay on the list: 30m, 12h, 1d")
+    retain: str = Field(
+        "1d",
+        description="How long ended sessions stay on the list: 30m, 12h, 1d. A session cut off mid-turn "
+        "(gone) stays an hour at most",
+    )
     max_chars: int = Field(120, ge=1, description="Characters kept per prompt, command and activity line")
     dir: str | None = Field(
         None, description="Transcripts root (default $CLAUDE_PROJECTS_DIR or ~/.claude/projects)"
