@@ -148,9 +148,14 @@ def message_of(content: str) -> str:
     return content
 
 
+def unprefixed(line: str) -> str:
+    """One line of a record without the container runtime's `<time> stdout F ` prefix."""
+    return _CRI_RE.sub("", line.strip())
+
+
 def split_record(content: str) -> list[str]:
     """The log lines inside one SLS record, without the container runtime's prefix."""
-    parts = (_CRI_RE.sub("", part.strip()) for part in _SPLIT_RE.split(message_of(content)))
+    parts = (unprefixed(part) for part in _SPLIT_RE.split(message_of(content)))
     return [part for part in parts if part]
 
 
@@ -176,11 +181,15 @@ def safe(text: str, width: int) -> str:
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
+def masked(text: str) -> str:
+    """The text with ids and numbers masked, so repeats of one line compare equal."""
+    text = _UUID_RE.sub("<id>", text)
+    text = _HEX_RE.sub("<id>", text)
+    return _NUM_RE.sub("N", text)
+
+
 def signature_of(text: str) -> str:
-    masked = _UUID_RE.sub("<id>", text)
-    masked = _HEX_RE.sub("<id>", masked)
-    masked = _NUM_RE.sub("N", masked)
-    return safe(masked, SIGNATURE_WIDTH)
+    return safe(masked(text), SIGNATURE_WIDTH)
 
 
 def stack_after(lines: list[str], index: int) -> str:

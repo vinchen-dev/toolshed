@@ -49,6 +49,17 @@ class Input(BaseModel):
         description="With --summary: also draft the reply you could send, shown in a section of its own. It "
         "is written by the rules of the dev-reply skill when that skill is installed",
     )
+    logs: bool = Field(
+        False,
+        description="With --summary: when a mention asks you to check a PMS proposal's logs, the session "
+        "reads them with proposal-logs, the alert says what they show, and a drafted reply is based on them",
+    )
+    investigate: bool = Field(
+        False,
+        description="With --summary: a mention that can only be answered by looking into code, logs or "
+        "data is handed to the personal bot's investigations (lark-requests), whose findings and a reply "
+        "based on them are posted when it ends; the alert says one has started",
+    )
     card: bool = Field(
         False,
         description="With --notify: post each mention alert as a card, with the summary or the message as "
@@ -156,6 +167,14 @@ def _mention(message_id: str, described: Found | records.Entry, announced: bool)
     )
 
 
+def _log_line(entry: Any) -> str:
+    """One row of proposal-logs in an alert: the record as SLS stores it, which carries its own time; a
+    repeated one is the latest, under how often it came and since when."""
+    if entry.count == 1:
+        return str(entry.text)
+    return f"(x{entry.count}, first at {entry.first_seen[5:]}, latest below)\n{entry.text}"
+
+
 class _Check:
     """One run: what the search found, what each new message turned out to be, and what was announced."""
 
@@ -195,10 +214,7 @@ class _Check:
             self.notes.append(f"The next run reads {left} more of the messages the search found")
         if self.params.notify:
             if self.params.summary:
-                rules = summaries.reply_rules() if self.params.reply else ""
-                if self.params.reply and not rules:
-                    self.notes.append(summaries.NO_SKILL)
-                self._summarise(reader, rules)
+                self._summarise(reader, self._extras())
             self._collect()
             self._announce()
         if complete and len(fresh) <= READ_CAP and not self._unfinished():
@@ -280,11 +296,22 @@ class _Check:
     def _leave_out(self, message_id: str, why: str) -> None:
         self.record.entries[message_id] = records.Entry(found_at=self.at_now, state="left-out", why=why)
 
-    def _summarise(self, reader: reading.Reader, rules: str) -> None:
-        """Start a summary for each new mention, unless so many are new that they go out combined at once.
+    def _extras(self) -> summaries.Extras:
+        """What this run's sessions write beside the summary, with a note for each thing that is missing."""
+        rules = summaries.reply_rules() if self.params.reply else ""
+        if self.params.reply and not rules:
+            self.notes.append(summaries.NO_SKILL)
+        served = load_tool_module("lark-requests").served_groups() if self.params.logs else {}
+        tools = tuple(served.get(summaries.LOGS_GROUP, []))
+        reads = summaries.LOGS_TOOL in tools
+        if self.params.logs and not reads:
+            self.notes.append(summaries.NO_LOGS_TOOL)
+        skill = summaries.logs_skill() if reads else ""
+        tools = tools if reads else ()
+        return summaries.Extras(self.params.reply, rules, tools, skill, self.params.investigate)
 
-        `rules` is the dev-reply skill, for the reply; empty when no reply is asked for or it is missing.
-        """
+    def _summarise(self, reader: reading.Reader, extras: summaries.Extras) -> None:
+        """Start a summary for each new mention, unless so many are new that they go out combined at once."""
         batching = importlib.import_module(f"{load_tool_module('lark-send').__package__}.batching")
         if len(self.found) > batching.SINGLE_MAX:
             return
@@ -297,8 +324,8 @@ class _Check:
             except reading.Refused:
                 before = []
             try:
-                request = summaries.request_file(found, message, before, self.params.reply, bool(rules))
-                pid = summaries.start(runner, found, request, self.params.model, rules)
+                request = summaries.request_file(found, message, before, extras)
+                pid = summaries.start(runner, found, request, self.params.model, extras)
             except ToolError as exc:
                 self.notes.append(f"No summary for {found.message_id} ({exc})")
                 continue
@@ -312,6 +339,48 @@ class _Check:
         for pid, target in started:
             runner.wait(pid, target, max(ends - time.monotonic(), 0))
 
+    def _logs(self, message_id: str, wrote: summaries.Written) -> alerts.Logs | None:
+        """Every line to and from the merchant for the proposal the session read about, pulled here so the
+        lines are the tool's own, with the lines that report a failure and the session's reading of them."""
+        if wrote.read is None:
+            return None
+        env, proposal = wrote.read
+        tool = load_tool(summaries.LOGS_TOOL)
+        size = {"width": summaries.LOG_CHARS, "rows": summaries.LOG_ROWS}
+        asked = tool.input(proposal=proposal, env=env, raw=True, **size)
+        try:
+            trail = tool.run(asked, self.ctx)
+        except ToolError as exc:
+            self.notes.append(f"No log lines for {message_id} ({exc})")
+            return None
+        through = f" through {', '.join(trail.gateways)}" if trail.gateways else ""
+        what = f"{' and '.join(trail.directions)}{through}".strip()
+        left = f"{trail.skipped} rows in the middle not shown" if trail.skipped else ""
+        said = (f"{env.upper()} {proposal}", what, f"{trail.lines} lines", left)
+        lines = [_log_line(entry) for entry in trail.entries]
+        return alerts.Logs(
+            head=" · ".join(part for part in said if part),
+            lines=alerts.fitted(lines, summaries.LOG_BLOCK, summaries.LOG_LEAST),
+            issues=tuple(_log_line(entry) for entry in trail.issues),
+            reading=wrote.issues,
+            link=trail.console,
+        )
+
+    def _investigate(self, message_id: str, entry: records.Entry, wrote: summaries.Written) -> str:
+        """Hand a mention that needs looking into to the personal bot's queue; what is to be found out."""
+        if not (self.params.investigate and wrote.investigate):
+            return ""
+        rules = summaries.reply_rules()
+        request = summaries.investigation(message_id, wrote.investigate, bool(rules))
+        title = alerts.cut(f"Findings: {wrote.investigate}", load_tool_module("lark-send").TITLE_CAP)
+        handover = importlib.import_module(f"{load_tool_module('lark-requests').__package__}.handover")
+        beside = {summaries.RULES_FILE: rules} if rules else {}
+        why = handover.take(message_id, entry.at, request, title, self.at_now, beside)
+        if why:
+            self.notes.append(f"No investigation for {message_id} ({why})")
+            return ""
+        return wrote.investigate
+
     def _collect(self) -> None:
         """Line up the mentions whose summary is written, has failed or is overdue, to be announced now."""
         waiting = [(key, entry) for key, entry in self.record.entries.items() if entry.state == "summarising"]
@@ -324,11 +393,11 @@ class _Check:
                 if self.at_now - entry.started_at < summaries.LIMIT_S:
                     continue
                 runner.stop(entry.pid, target)
-                summary, reply, why = "", "", f"it took longer than {summaries.LIMIT_S // 60} minutes"
+                wrote = summaries.Written(why=f"it took longer than {summaries.LIMIT_S // 60} minutes")
             else:
-                summary, reply, why = summaries.collect(message_id)
-            if why:
-                self.notes.append(f"No summary for {message_id} ({why})")
+                wrote = summaries.collect(message_id)
+            if wrote.why:
+                self.notes.append(f"No summary for {message_id} ({wrote.why})")
             self.found.append(
                 Found(
                     message_id=message_id,
@@ -339,8 +408,10 @@ class _Check:
                     in_thread=entry.in_thread,
                     snippet=summaries.snippet(message_id),
                     position=entry.position,
-                    summary=summary,
-                    reply=reply,
+                    summary=wrote.summary,
+                    logs=self._logs(message_id, wrote),
+                    investigating=self._investigate(message_id, entry, wrote),
+                    reply=wrote.reply,
                 )
             )
         self.found.sort(key=lambda found: found.at)
@@ -478,5 +549,5 @@ TOOL = Tool(
     run=run,
     render=render,
     examples=("shed lark-inbox", "shed lark-inbox --limit 10 --json", "shed lark-inbox --notify"),
-    version="0.2.0",
+    version="0.4.0",
 )

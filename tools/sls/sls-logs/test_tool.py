@@ -46,10 +46,18 @@ class FakeClient:
         self, project: str, logstore: str, start: int, end: int, *, query: str, reverse: bool
     ) -> Iterator[FakeResponse]:
         self.calls.append(
-            {"project": project, "logstore": logstore, "start": start, "end": end, "query": query}
+            {
+                "project": project,
+                "logstore": logstore,
+                "start": start,
+                "end": end,
+                "query": query,
+                "reverse": reverse,
+            }
         )
-        yield FakeResponse(self.logs[:2])
-        yield FakeResponse(self.logs[2:])
+        ordered = self.logs[::-1] if reverse else self.logs
+        yield FakeResponse(ordered[:2])
+        yield FakeResponse(ordered[2:])
 
 
 @pytest.fixture
@@ -219,3 +227,12 @@ def test_sdk_failure_is_a_tool_error(monkeypatch: pytest.MonkeyPatch, session: N
         match="SLS query failed for platform-qat-aliyun-logs/platform-pms-qat: Unauthorized: denied",
     ):
         TOOL.run(TOOL.input(), CTX)
+
+
+def test_newest_first_keeps_the_latest_lines_when_the_limit_cuts_the_pull(client: FakeClient) -> None:
+    oldest = TOOL.run(TOOL.input(limit=2), CTX)
+    newest = TOOL.run(TOOL.input(limit=2, newest_first=True), CTX)
+    assert [call["reverse"] for call in client.calls] == [False, True]
+    assert [line.content for line in oldest.lines] == ["line 0", "line 1"]
+    assert [line.content for line in newest.lines] == ["line 2", "line 1"]
+    assert oldest.truncated and newest.truncated

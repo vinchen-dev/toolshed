@@ -51,6 +51,11 @@ class Input(BaseModel):
     grep: list[str] = Field(default_factory=list, description="Keyword filter; repeat to OR several")
     query: str | None = Field(None, description="Full SLS query; replaces the BDO base filter and --grep")
     limit: int = Field(500, ge=1, description="Maximum log lines to return")
+    newest_first: bool = Field(
+        False,
+        description="Read the newest lines first, so a pull that stops at --limit keeps the latest "
+        "lines instead of the earliest; the lines are then returned newest first",
+    )
     project: str = Field(DEFAULT_PROJECT, description="SLS project")
     logstore: str = Field(DEFAULT_LOGSTORE, description="SLS logstore")
 
@@ -201,7 +206,7 @@ def run(params: Input, ctx: ToolContext) -> LogResult:
     truncated = False
     try:
         for response in client.get_log_all(
-            params.project, params.logstore, start, end, query=query, reverse=False
+            params.project, params.logstore, start, end, query=query, reverse=params.newest_first
         ):
             for log in response.get_logs():
                 contents: dict[str, Any] = log.get_contents()
@@ -257,4 +262,5 @@ TOOL = Tool(
         'shed sls-logs --start "2026-10-20 14:12" --end "2026-10-20 14:15"',
         "shed sls-logs --minutes 60 --grep timeout --grep Timeout --limit 200 --json",
     ),
+    version="0.2.0",
 )

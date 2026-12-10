@@ -15,6 +15,8 @@ HOUR, DAY = fakes.HOUR, fakes.DAY
 NOT_FOUND = "Claude Code was not found on the path or in its usual install places, so no session can start"
 AGAIN = "To try again, make the request again: forward the message here and mention me."
 
+REPLACED = "\n\nThis card is replaced by the findings when the investigation ends."
+
 
 def titles(world: Any) -> list[str]:
     return [title for _, title, _ in world.bot.sent()]
@@ -35,7 +37,7 @@ def test_a_second_request_waits_is_told_so_once_and_starts_when_the_first_is_don
     world.runner.finish("The first answer.")
     result, _ = world.work()
     assert titles(world)[2:] == ["Findings: why is this failing?", "Investigating your 13:49 request"]
-    assert world.bot.sent()[3][2] == "Taking your words. Working in pms, for at most 20 minutes."
+    assert world.bot.sent()[3][2] == "Taking your words. Working in pms, for at most 20 minutes." + REPLACED
     assert (result.waiting, result.investigating, result.done, len(world.runner.started)) == (0, 1, 1, 2)
 
 

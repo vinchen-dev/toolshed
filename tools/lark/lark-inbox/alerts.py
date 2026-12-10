@@ -3,6 +3,7 @@ decides how several are combined and the order they are posted in."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -11,6 +12,10 @@ from shed.lib.manila import MANILA
 
 SENDER_WIDTH = 30
 GROUP_WIDTH = 50
+LOG_PLAIN_WIDTH = 500
+"""How much of each log line a plain alert shows, and of each line listed as an issue."""
+NO_ISSUE = "None found: no line reports a failure."
+FOLLOWS = "The findings will follow in this chat."
 LINK = "https://applink.larksuite.com/client/chat/open?openChatId="
 
 
@@ -30,6 +35,39 @@ def cut(text: str, width: int) -> str:
     return text if len(text) <= width else text[: width - 1] + "…"
 
 
+def fitted(lines: Sequence[str], budget: int, least: int) -> tuple[str, ...]:
+    """The lines cut so that together they fit the budget: the longest give way first, none below `least`."""
+    low, high = least, max((len(line) for line in lines), default=least)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if sum(min(len(line), middle) for line in lines) <= budget:
+            low = middle
+        else:
+            high = middle - 1
+    return tuple(cut(line, low) for line in lines)
+
+
+@dataclass(frozen=True, slots=True)
+class Logs:
+    """The log lines of a proposal's dealings with its merchant, exactly as proposal-logs returned them."""
+
+    head: str
+    """Which proposal in which environment, which way the money goes and how many lines name it."""
+    lines: tuple[str, ...] = ()
+    """Every line to and from the merchant, oldest first."""
+    issues: tuple[str, ...] = ()
+    """The lines of the whole trail that report a failure."""
+    reading: str = ""
+    """What went wrong, as the session that read the logs put it; empty when it saw nothing wrong."""
+    link: str = ""
+    """The same search in the SLS console."""
+
+    def wrong(self) -> list[str]:
+        """What the issues section says: the session's reading, then the lines that report a failure."""
+        said = [self.reading] if self.reading else []
+        return [*said, *(cut(line, LOG_PLAIN_WIDTH) for line in self.issues)] or [NO_ISSUE]
+
+
 @dataclass(frozen=True, slots=True)
 class Found:
     """One mention the tool has read, as the owner is told about it."""
@@ -43,6 +81,10 @@ class Found:
     snippet: str
     position: str = ""
     summary: str = ""
+    logs: Logs | None = None
+    """The log lines of the proposal the mention asked about, when the session read its logs."""
+    investigating: str = ""
+    """What an investigation was started to find out, when the mention needs one."""
     reply: str = ""
     """A draft of what the owner could answer, when one was asked for and written."""
 
@@ -51,6 +93,15 @@ class Found:
         if not self.summary:
             return self.snippet
         lines = [f"Summary: {self.summary.replace('**', '')}"]
+        if self.logs:
+            first, *rest = self.logs.wrong()
+            lines.append(f"From the logs: {self.logs.head}")
+            lines += [cut(line, LOG_PLAIN_WIDTH) for line in self.logs.lines]
+            lines += [f"Issues: {first}", *rest]
+            if self.logs.link:
+                lines.append(f"Logs: {self.logs.link}")
+        if self.investigating:
+            lines.append(f"Investigating: {self.investigating} {FOLLOWS}")
         if self.reply:
             lines.append(f"Suggested reply: {' '.join(self.reply.split())}")
         return "\n".join([*lines, self.snippet])
@@ -63,6 +114,15 @@ class Found:
         parts = [f"plain: {self.snippet}", "rule"]
         if self.summary:
             parts.append(f"text: {self.summary}")
+        if self.logs:
+            parts += ["rule", "text: **From the logs**", f"plain: {self.logs.head}"]
+            if self.logs.lines:
+                parts.append("block: " + "\n\n".join(self.logs.lines))
+            parts += ["rule", "text: **Issues**", "plain: " + "\n".join(self.logs.wrong())]
+        if self.logs and self.logs.link:
+            parts += ["rule", f"button: Open the logs in SLS | {self.logs.link}"]
+        if self.investigating:
+            parts += ["rule", "text: **Investigating**", f"plain: {self.investigating} {FOLLOWS}"]
         if self.reply:
             parts += ["rule", "text: **Suggested reply**", f"quote: {self.reply}"]
         parts.append(f"button: View Details | {link(self.chat_id, self.position)}")

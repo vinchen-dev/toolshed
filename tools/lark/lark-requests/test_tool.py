@@ -12,6 +12,8 @@ TOOL = load_tool("lark-requests")
 ask, message = fakes.ask, fakes.message
 begun, investigating = fakes.begun, fakes.investigating
 
+REPLACED = "\n\nThis card is replaced by the findings when the investigation ends."
+
 
 def home_of(started: Any) -> Path:
     """The folder of the files one session was given."""
@@ -31,7 +33,7 @@ def test_a_request_starts_one_session_in_the_project_folder_and_the_owner_is_tol
         (
             "oc_private",
             "Investigating your 13:48 request",
-            "Taking your words and 1 message. Working in pms, for at most 20 minutes.",
+            "Taking your words and 1 message. Working in pms, for at most 20 minutes." + REPLACED,
         )
     ]
     assert (result.investigating, result.waiting, result.done, result.posted) == (1, 0, 0, 1)

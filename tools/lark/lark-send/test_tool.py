@@ -30,6 +30,7 @@ class FakeBot:
 
     def __init__(self) -> None:
         self.posts: list[tuple[str, dict[str, Any]]] = []
+        self.patched: list[tuple[str, dict[str, Any]]] = []
         self.answer: Any = {"code": 0, "data": {"message_id": "om_sent"}}
         self.built: list[tuple[str, str]] = []
 
@@ -42,6 +43,12 @@ class FakeBot:
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
+
+    def patch(self, path: str, json: dict[str, Any] | None = None) -> Any:
+        self.patched.append((path, json or {}))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return {"code": 0, "msg": "success"}
 
     def close(self) -> None:
         pass
@@ -396,6 +403,17 @@ def test_a_block_part_is_a_code_block_that_keeps_what_was_typed_and_cannot_be_cl
     }
 
 
+def test_a_block_part_holds_a_long_log_and_is_cut_past_twelve_thousand_characters(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    log = "line of a log\n" * 400
+    send(text="body", card=True, part=[f"block: {log}", "block: " + "x" * 13000])
+    whole, cut = parts_of(bot)[1:3]
+    assert whole["content"] == f"```\n{log.strip()}\n```"
+    assert (len(cut["content"]), cut["content"][-5:]) == (12008, "…\n```")
+
+
 def test_parts_need_a_card_a_known_kind_and_a_button_with_words_and_an_https_link(
     bot: FakeBot, tmp_path: Path
 ) -> None:
@@ -407,4 +425,40 @@ def test_parts_need_a_card_a_known_kind_and_a_button_with_words_and_an_https_lin
         assert refused(text="body", card=True, part=[bad]) == (
             'A card button is "button: words | https://…": it needs words and an https link'
         )
+    assert bot.posts == []
+
+
+def test_update_replaces_a_card_the_bot_sent_and_posts_no_new_message(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    result, text, _ = send(text="**Done.**", title="Findings", card=True, update="om_x100b7e9")
+    assert bot.posts == []
+    [(path, body)] = bot.patched
+    assert path == "/im/v1/messages/om_x100b7e9"
+    card = json.loads(body["content"])
+    assert (card["header"]["title"]["content"], card["body"]["elements"][0]["content"]) == (
+        "Findings",
+        "**Done.**",
+    )
+    assert list(body) == ["content"]
+    assert (result.sent, result.updated, result.message_id, result.to) == (
+        True,
+        True,
+        "om_x100b7e9",
+        "Owner and bot",
+    )
+    assert text == "Replaced the card in Owner and bot: 9 characters.\n"
+
+
+def test_update_needs_a_card_and_a_message_id_and_says_when_lark_refuses(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    assert refused(text="hello", update="om_x1") == "--update replaces a card: add --card"
+    assert refused(text="hello", card=True, update="oc_private") == (
+        "--update takes the id of a message the personal bot sent (om_…), not 'oc_private'"
+    )
+    bot.answer = lark.LarkError("PATCH /im/v1/messages/om_x1: code 230001 not a card")
+    assert refused(text="hello", card=True, update="om_x1").startswith(
+        "Lark refused to replace the card in Owner and bot ("
+    )
     assert bot.posts == []

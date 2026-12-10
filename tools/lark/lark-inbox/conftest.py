@@ -35,4 +35,9 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     # No test reads the real home folder: by default the dev-reply skill is nowhere to be found.
     summaries = importlib.import_module(f"{module.__package__}.summaries")
     monkeypatch.setattr(summaries, "SKILL_PLACES", ())
+    # Nor the shed's own skills or the tools this machine has switched on.
+    monkeypatch.setenv("SHED_SKILLS_DIR", str(tmp_path / "skills"))
+    monkeypatch.delenv("SLS_CONSOLE", raising=False)
+    monkeypatch.delenv("SLS_ENDPOINT", raising=False)
+    monkeypatch.setattr(load_tool_module("lark-requests"), "served_groups", lambda: dict(sessions.GROUPS))
     return made

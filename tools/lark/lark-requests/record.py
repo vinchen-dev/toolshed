@@ -60,6 +60,10 @@ class Entry(BaseModel):
     cost: float = 0.0
     told: list[str] = []
     """The messages already posted about it, by the names in OWED."""
+    card: str = ""
+    """The id of the card that says its session is at work, which its findings then replace."""
+    mention: bool = False
+    """True when it is a mention of the owner handed over by the mention alerts, not the owner's own ask."""
 
     def minutes(self) -> int | None:
         """How long its session ran, once it has ended; at least one."""

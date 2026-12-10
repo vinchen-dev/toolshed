@@ -25,6 +25,7 @@ READ_ONLY = [
     "meegle-search",
     "deployed-version",
     "error-trace",
+    "proposal-logs",
     "sls-logs",
     "graph-query",
     "vault-open",
@@ -42,9 +43,9 @@ def test_the_registry_loads_the_tool_and_every_input_is_described() -> None:
 def test_the_check_reports_a_session_that_answers_and_sees_the_read_only_tools(world: Any) -> None:
     world.runner.answers = "\n".join(SEEN)
     result, text = world.run(check=True)
-    assert (result.check.tools, result.check.missing, result.check.cost) == (14, [], 0.42)
+    assert (result.check.tools, result.check.missing, result.check.cost) == (15, [], 0.42)
     assert text == (
-        "A session started from here answered, and it sees all 14 of the shed's read-only tools\n"
+        "A session started from here answered, and it sees all 15 of the shed's read-only tools\n"
         f"Project folder: {world.project}\n"
     )
     assert (world.bot.posts, world.lark.calls) == ([], [])
@@ -55,7 +56,7 @@ def test_the_check_names_the_read_only_tools_a_session_cannot_see(world: Any) ->
     result, text = world.run(check=True)
     assert result.check.missing == ["bdo-incidents", "graph-query"]
     assert text.splitlines()[0] == (
-        "A session started from here answered, but it cannot see 2 of the shed's 14 read-only tools: "
+        "A session started from here answered, but it cannot see 2 of the shed's 15 read-only tools: "
         "bdo-incidents, graph-query"
     )
 

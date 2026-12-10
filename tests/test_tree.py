@@ -50,14 +50,18 @@ FEATURES: dict[str, tuple[list[str], bool, list[str]]] = {
     "lark": (LARK_TOOLS, False, ["sls"]),
     "meegle": (["meegle-item", "meegle-search", "meegle-todo"], False, ["lark"]),
     "research": (["browser-fetch", "product-search", "social-search"], True, []),
-    "sls": (["deployed-version", "error-trace", "sls-csv", "sls-login", "sls-logs"], False, []),
+    "sls": (
+        ["deployed-version", "error-trace", "proposal-logs", "sls-csv", "sls-login", "sls-logs"],
+        False,
+        [],
+    ),
     "vault": (sorted(VAULT_TOOLS), True, []),
 }
 SKILLS = {
     "agents": ["agent-status"],
     "autorunner": ["bdo-incident-report"],
     "research": ["product-research", "social-research"],
-    "sls": ["sn-investigate"],
+    "sls": ["pms-proposal-logs", "sn-investigate"],
     "vault": [
         "obsidian-audit",
         "obsidian-format-update",

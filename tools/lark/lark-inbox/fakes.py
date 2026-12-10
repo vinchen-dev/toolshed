@@ -150,6 +150,8 @@ class FakeBot:
     def __init__(self) -> None:
         self.posts: list[dict[str, Any]] = []
         self.failure: Exception | None = None
+        self.no_replacing: Exception | None = None
+        """Raised when a card is to be replaced."""
 
     def make_client(self, app_id: str, app_secret: str) -> FakeBot:
         return self
@@ -160,17 +162,34 @@ class FakeBot:
         self.posts.append(json or {})
         return {"code": 0, "data": {"message_id": f"om_sent_{len(self.posts)}"}}
 
+    def patch(self, path: str, json: dict[str, Any] | None = None) -> Any:
+        """Replace an earlier card: recorded after the posts, with the id of the message it replaces."""
+        if self.failure is not None or self.no_replacing is not None:
+            raise self.failure or self.no_replacing or AssertionError
+        replaced = path.rsplit("/", 1)[-1]
+        first = self.posts[int(replaced.rsplit("_", 1)[-1]) - 1]
+        changed = {"receive_id": first["receive_id"], "msg_type": "interactive", "replaces": replaced}
+        self.posts.append({**changed, "content": (json or {})["content"]})
+        return {"code": 0, "msg": "success"}
+
     def close(self) -> None:
         pass
 
     def sent(self) -> list[tuple[str, str, str]]:
-        """(chat id, title, text as the owner reads it) of each message posted."""
+        """(chat id, title, text as the owner reads it) of each message posted or card replaced."""
         out = []
         for body in self.posts:
-            content = json.loads(body["content"])["en_us"]
-            out.append(
-                (body["receive_id"], content["title"], html.unescape(content["content"][0][0]["text"]))
-            )
+            content = json.loads(body["content"])
+            if body["msg_type"] == "interactive":
+                read = [
+                    part.get("content") or part.get("text", {}).get("content")
+                    for part in content["body"]["elements"]
+                ]
+                title = content.get("header", {}).get("title", {}).get("content", "")
+                out.append((body["receive_id"], title, "\n\n".join(one for one in read if one)))
+                continue
+            said = content["en_us"]
+            out.append((body["receive_id"], said["title"], html.unescape(said["content"][0][0]["text"])))
         return out
 
 

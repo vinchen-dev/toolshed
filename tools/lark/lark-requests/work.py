@@ -237,8 +237,10 @@ class Work:
         return entry.state == "investigating"
 
     def tell(self) -> None:
-        """Post every message the owner is owed, oldest request first; each is recorded once it is sent."""
-        send = load_tool("lark-send")
+        """Post every message the owner is owed, oldest request first; each is recorded once it is sent.
+
+        A session at work is announced as a card, and what becomes of it replaces that card.
+        """
         entries = self.record.entries
         for message_id in sorted(entries, key=lambda key: entries[key].at):
             entry = entries[message_id]
@@ -248,23 +250,39 @@ class Work:
             # A waiting request with nothing before it starts on the next run and says so then.
             if not owed or owed in entry.told or (owed == "waiting" and not behind):
                 continue
-            title, text = self._message(owed, message_id, entry, behind)
-            send.run(send.input(text=text, title=title, env_file=self.settings.env_file), self.ctx)
+            sent = self._send(owed, entry, self._message(owed, message_id, entry, behind))
+            if owed == "investigating":
+                entry.card = sent
             entry.told.append(owed)
             if owed in GONE_WHEN_TOLD:
                 shutil.rmtree(records.home(message_id).path, ignore_errors=True)
             records.save(self.record)
             self.posted += 1
 
-    def _message(self, owed: str, message_id: str, entry: records.Entry, behind: int) -> tuple[str, str]:
+    def _send(self, owed: str, entry: records.Entry, said: dict[str, Any]) -> str:
+        """Post one message, or put it in place of the card that said the session was at work; its id."""
+        send = load_tool("lark-send")
+        ends = owed in ("findings", "failed", "stopped")
+        if ends and entry.card:
+            try:
+                asked = send.input(
+                    **{**said, "card": True}, update=entry.card, env_file=self.settings.env_file
+                )
+                return str(send.run(asked, self.ctx).message_id or "")
+            except ToolError as exc:
+                self.ctx.log(f"# the card could not be replaced ({exc}); posting a new message")
+        return str(send.run(send.input(**said, env_file=self.settings.env_file), self.ctx).message_id or "")
+
+    def _message(self, owed: str, message_id: str, entry: records.Entry, behind: int) -> dict[str, Any]:
+        """What lark-send is asked to post for one owed message."""
         home = records.home(message_id)
         if owed == "findings":
             try:
                 title = home.title.read_text(encoding="utf-8").strip()
             except OSError:
                 title = "Findings"
-            return title, posts.findings(sessions.answer(home).text, entry, self.folder)
-        return posts.about(
+            return {"title": title, **posts.findings(sessions.answer(home).text, entry, self.folder)}
+        title, text = posts.about(
             owed,
             entry,
             folder=self.folder,
@@ -272,6 +290,9 @@ class Work:
             behind=behind,
             cap=self.settings.daily_cap,
         )
+        if owed == "investigating":
+            return {"title": title, "text": text, "card": True, "part": [f"note: {posts.REPLACED}"]}
+        return {"title": title, "text": text}
 
     def say_stopped(self, why: str) -> None:
         """Tell the owner, once, that requests stopped for want of a sign-in; a read of Lark resets it."""

@@ -21,6 +21,8 @@ NOTHING = (
     "Forward the message to this chat first, then mention me, with or without your own words.",
 )
 
+REPLACED = "\n\nThis card is replaced by the findings when the investigation ends."
+
 
 def request_file(world: Any) -> list[str]:
     """The lines of the file the newest session was told to read."""
@@ -89,7 +91,8 @@ def test_a_request_that_replies_to_a_message_takes_that_message_alone(world: Any
     world.work()
     assert material(world) == ["the first forward"]
     assert (
-        world.bot.sent()[0][2] == "Taking your words and 1 message. Working in pms, for at most 20 minutes."
+        world.bot.sent()[0][2]
+        == "Taking your words and 1 message. Working in pms, for at most 20 minutes." + REPLACED
     )
 
 
@@ -135,7 +138,7 @@ def test_a_merged_forward_reaches_the_session_as_the_messages_inside_it(world: A
         "(No words: the owner mentioned the personal bot after sending the material below.)"
     )
     assert material(world) == ["QA: nine of ten failed", "Dev: that is by design"]
-    assert world.bot.sent()[0][2] == "Taking 2 messages. Working in pms, for at most 20 minutes."
+    assert world.bot.sent()[0][2] == "Taking 2 messages. Working in pms, for at most 20 minutes." + REPLACED
     world.runner.finish("It is by design.")
     world.work()
     assert world.bot.sent()[1][1] == "Findings: forwarded message"
@@ -150,7 +153,7 @@ def test_a_message_lark_will_not_show_is_named_in_the_file_and_not_counted_as_ma
     world.lark.by_id["om_m"] = fakes.refusal(230002, "The bot can not be outside the group.")
     world.work()
     assert material(world) == ["[a message Lark would not show: The bot can not be outside the group.]"]
-    assert world.bot.sent()[0][2] == "Taking your words. Working in pms, for at most 20 minutes."
+    assert world.bot.sent()[0][2] == "Taking your words. Working in pms, for at most 20 minutes." + REPLACED
 
 
 def test_a_request_without_words_about_a_message_lark_will_not_show_has_nothing_to_investigate(
@@ -176,7 +179,7 @@ def test_a_request_of_words_alone_says_that_it_has_no_material(world: Any) -> No
         "",
         "(None: the owner sent only the words above.)",
     ]
-    assert world.bot.sent()[0][2] == "Taking your words. Working in pms, for at most 20 minutes."
+    assert world.bot.sent()[0][2] == "Taking your words. Working in pms, for at most 20 minutes." + REPLACED
 
 
 def test_rich_text_is_flattened_and_an_image_or_a_file_is_a_marker(world: Any) -> None:
@@ -204,7 +207,7 @@ def test_a_long_message_is_cut_and_material_past_the_bound_is_left_out_and_not_c
     assert lines[-1] == "(3 more left out: the material was too long.)"
     assert sum(1 for line in lines if line.startswith("--- message ")) == 4
     assert result.requests[0].material == 4
-    assert world.bot.sent()[0][2] == "Taking 4 messages. Working in pms, for at most 20 minutes."
+    assert world.bot.sent()[0][2] == "Taking 4 messages. Working in pms, for at most 20 minutes." + REPLACED
 
 
 def test_a_mention_with_nothing_to_investigate_is_answered_once_and_starts_nothing(world: Any) -> None:

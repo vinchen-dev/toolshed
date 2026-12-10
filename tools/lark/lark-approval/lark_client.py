@@ -139,6 +139,10 @@ class LarkClient:
         """PUT a JSON body with the tenant token; the body is returned once its code is 0."""
         return self._send("PUT", path, json)
 
+    def patch(self, path: str, json: dict[str, Any] | None = None) -> dict[str, Any]:
+        """PATCH a JSON body with the tenant token; the body is returned once its code is 0."""
+        return self._send("PATCH", path, json)
+
     def _binary(self, url: str, headers: dict[str, str], what: str) -> tuple[bytes, str, str]:
         self._paced()
         response = self._http.get(url, headers=headers, follow_redirects=True)

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import shlex
 from pathlib import Path
+from typing import Any
 
 from shed.registry import load_tool_module
 
@@ -11,6 +13,12 @@ from . import chat as chats
 from . import record as records
 
 CUT_ROOM = 80
+DETAILS_CAP = 6000
+NO_SUMMARY = "(The session wrote no summary.)"
+REPLACED = "This card is replaced by the findings when the investigation ends."
+_DETAILS = re.compile(r"(?mi)^\s*DETAILS:\s*")
+_REPLY = re.compile(r"(?mi)^\s*(?:REPLY|Suggested reply):\s*")
+_FENCE = re.compile(r"(?ms)^```[^\n]*\n(.*?)\n?^```[ \t]*$")
 NOTHING = "Forward the message to this chat first, then mention me, with or without your own words."
 LINK_ONLY = (
     "Only the Lark app can open a message link, so there is nothing for me to read. "
@@ -41,21 +49,49 @@ def resume(folder: Path, session_id: str) -> str:
     return f"cd {shlex.quote(str(folder))} && claude --resume {session_id}"
 
 
-def findings(answer: str, entry: records.Entry, folder: Path) -> str:
-    """A session's answer as posted: credential lines withheld, cut to one message, then how to go on."""
+def _fitted(body: str, footer: str) -> str:
+    """The opening of an answer, cut to what one message holds beside its footer."""
+    room = load_tool_module("lark-send").TEXT_CAP - len(footer) - 2
+    if len(body) <= room:
+        return body
+    kept = body[: room - CUT_ROOM].rstrip()
+    return f"{kept}\n[cut: {len(body) - len(kept)} more characters; the whole answer is in the session]"
+
+
+def _detailed(details: str) -> list[str]:
+    """The details as parts of a card: prose as text, and what stands between fences as code blocks."""
+    parts: list[str] = []
+    at = 0
+    for fenced in _FENCE.finditer(details):
+        parts += [f"text: {details[at : fenced.start()].strip()}", f"block: {fenced[1].strip()}"]
+        at = fenced.end()
+    parts.append(f"text: {details[at:].strip()}")
+    return [part for part in parts if part.partition(":")[2].strip()]
+
+
+def findings(answer: str, entry: records.Entry, folder: Path) -> dict[str, Any]:
+    """A session's answer as a card for lark-send: its summary, the reply it suggests as a quoted passage,
+    the details with the lines it quotes in code blocks, then how to go on. Credential lines are withheld."""
     footer = f"Took {entry.minutes() or 1} min. To continue: {resume(folder, entry.session_id)}"
     # error-trace owns the rule for free text that may carry credentials; it works a line at a time.
     rule = load_tool_module("error-trace")
     body = "\n".join(rule.safe(line, max(len(line), 1)) for line in answer.splitlines()).strip()
-    room = load_tool_module("lark-send").TEXT_CAP - len(footer) - 2
-    if len(body) > room:
-        kept = body[: room - CUT_ROOM].rstrip()
-        body = f"{kept}\n[cut: {len(body) - len(kept)} more characters; the whole answer is in the session]"
-    return f"{body}\n\n{footer}"
+    top, *below = _DETAILS.split(body, maxsplit=1)
+    summary, *reply = _REPLY.split(top, maxsplit=1)
+    parts: list[str] = []
+    if reply and reply[0].strip():
+        parts += ["rule", "text: **Suggested reply**", f"quote: {reply[0].strip()}"]
+    details = below[0].strip()[:DETAILS_CAP] if below else ""
+    if details:
+        parts += ["rule", "text: **Details**", *_detailed(details), "rule"]
+    text = _fitted(summary.strip(), footer) or NO_SUMMARY
+    return {"text": text, "card": True, "part": [*parts, f"plain: {footer}"]}
 
 
 def given(entry: records.Entry) -> str:
     """What a session was given to work from, as the owner is told."""
+    if entry.mention:
+        return "the mention and what was said before it"
     parts = ["your words"] if entry.words else []
     if entry.material:
         parts.append(_count(entry.material, "message"))
@@ -67,20 +103,22 @@ def about(
 ) -> tuple[str, str]:
     """(title, text) of every message but the findings, which carry the session's own answer."""
     at = clock(entry.at)
+    named = f"The {at} mention's investigation" if entry.mention else f"Your {at} request"
     if owed == "investigating":
         text = f"Taking {given(entry)}. Working in {folder.name}, for at most {minutes} minutes."
-        return f"Investigating your {at} request", text
+        whose = f"the {at} mention" if entry.mention else f"your {at} request"
+        return f"Investigating {whose}", text
     if owed == "waiting":
         ahead = "request before it is" if behind == 1 else f"{behind} requests before it are"
-        return f"Your {at} request is waiting", f"It starts when the {ahead} done."
+        return f"{named} is waiting", f"It starts when the {ahead} done."
     if owed == "failed":
-        return f"Your {at} request failed", f"The session gave no findings: {entry.why}. {AGAIN}"
+        return f"{named} failed", f"The session gave no findings: {entry.why}. {AGAIN}"
     if owed == "stopped":
         text = f"The session reached the limit of {minutes} minutes. To continue it: "
-        return f"Your {at} request was stopped", text + resume(folder, entry.session_id)
+        return f"{named} was stopped", text + resume(folder, entry.session_id)
     if owed == "refused":
         text = f"{cap} investigations were started in the last 24 hours, which is the limit. "
-        return f"Your {at} request was refused", text + "Make the request again later."
+        return f"{named} was refused", text + "Make the request again later."
     if owed == "link-only":
         return "I cannot open a message link", LINK_ONLY
     return "Nothing to investigate", NOTHING

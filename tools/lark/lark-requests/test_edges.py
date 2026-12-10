@@ -187,8 +187,9 @@ def test_findings_longer_than_one_message_are_cut_and_the_way_to_continue_is_kep
     world.work()
     text = world.bot.sent()[1][2]
     assert len(text) <= 4000
-    assert text.count("[cut: ") == 1
-    assert "the whole answer is in the session]" in text
+    # In a card's body lark-send shows square brackets as round ones.
+    assert text.count("(cut: ") == 1
+    assert "the whole answer is in the session)" in text
     assert text.endswith(f"claude --resume {started.flag('--session-id')[0]}")
 
 

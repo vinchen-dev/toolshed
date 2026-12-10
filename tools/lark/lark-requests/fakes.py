@@ -29,7 +29,7 @@ GROUPS = {
     "lark": ["lark-inbox", "lark-requests", "lark-send"],
     "meegle": ["meegle-item", "meegle-search"],
     "research": ["browser-fetch"],
-    "sls": ["deployed-version", "error-trace", "sls-csv", "sls-login", "sls-logs"],
+    "sls": ["deployed-version", "error-trace", "proposal-logs", "sls-csv", "sls-login", "sls-logs"],
     "vault": ["graph-query", "vault-add", "vault-open", "vault-projects", "vault-recall"],
 }
 BOT = {"key": "@_user_1", "id": "ou_bot", "id_type": "open_id", "name": "Personal bot"}

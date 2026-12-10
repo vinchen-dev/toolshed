@@ -10,6 +10,7 @@ from __future__ import annotations
 import html
 import importlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,8 @@ from . import settings
 TEXT_CAP = 4000
 TITLE_CAP = 100
 PLAIN_CAP = 1500
+BLOCK_CAP = 12000
+"""A code block may hold a log, so it gets more room than the other parts."""
 NOTE_CAP = 200
 PART_KINDS = (
     'A card part is "text: …", "plain: …", "quote: …", "block: …", "note: …", "rule" or '
@@ -33,6 +36,7 @@ BUTTON = 'A card button is "button: words | https://…": it needs words and an 
 _HARMLESS = str.maketrans({"<": "(", ">": ")", "[": "(", "]": ")", "`": "'", "~": "-", "\\": "/"})
 _BY_NUMBER = {ord(mark): f"&#{ord(mark)};" for mark in "&<>[]*_`~\\#|"}
 SEND_PATH = "/im/v1/messages?receive_id_type=chat_id"
+_MESSAGE_ID_RE = re.compile(r"om_[A-Za-z0-9_]+")
 SEND_PERMISSION = "im:message:send_as_bot"
 PAGE = 'the dashboard\'s "Lark messages" page'
 
@@ -54,6 +58,11 @@ class Input(BaseModel):
         "work), `plain: …` (shown exactly as typed), `quote: …` (a quoted passage, as typed), `block: …` "
         "(a code block), `note: …` (small and grey), `rule` (a dividing line) or `button: words | https://…`",
     )
+    update: str | None = Field(
+        None,
+        description="With --card: the id of a card the personal bot sent earlier. That card is replaced in "
+        "place and no new message is posted",
+    )
     dry_run: bool = Field(False, description="Show what would be sent and where, without sending")
     env_file: str | None = Field(
         None,
@@ -71,6 +80,8 @@ class SendResult(BaseModel):
     cut: int = 0
     dry_run: bool = False
     card: bool = False
+    updated: bool = False
+    """True when an earlier card was replaced in place instead of a new message being posted."""
     title: str = ""
     text: str
 
@@ -151,7 +162,7 @@ def _part(spec: str) -> dict[str, Any]:
         return {"tag": "markdown", "content": "\n".join(f"> {line}" for line in typed.splitlines())}
     if kind == "block" and content:
         # Inside a code block nothing is read as markup; three backticks would end it, so they are swapped.
-        fenced = _cut(content, PLAIN_CAP).replace("```", "'''")
+        fenced = _cut(content, BLOCK_CAP).replace("```", "'''")
         return {"tag": "markdown", "content": f"```\n{fenced}\n```"}
     if kind == "note" and content:
         small = {"tag": "plain_text", "content": _cut(content, NOTE_CAP), "text_size": "notation"}
@@ -185,6 +196,12 @@ def rich_text(title: str, text: str) -> str:
 def run(params: Input, ctx: ToolContext) -> SendResult:
     if params.part and not params.card:
         raise ToolError("--part belongs to a card: add --card")
+    if params.update and not params.card:
+        raise ToolError("--update replaces a card: add --card")
+    if params.update and not _MESSAGE_ID_RE.fullmatch(params.update):
+        raise ToolError(
+            f"--update takes the id of a message the personal bot sent (om_…), not '{params.update}'"
+        )
     chat = destination(settings.send_list(settings.load()), params.to)
     text, characters, cut = prepared(params.text)
     title = (params.title or "").strip()[:TITLE_CAP]
@@ -205,10 +222,32 @@ def run(params: Input, ctx: ToolContext) -> SendResult:
         return result
     env_file = ctx.cwd / Path(params.env_file).expanduser() if params.env_file else login_module().ENV_FILE
     creds = login_module().credentials(env_file)
-    result.message_id = post(creds, chat, "interactive" if params.card else "post", content)
+    if params.update:
+        replace(creds, chat, params.update, content)
+        result.message_id, result.updated = params.update, True
+    else:
+        result.message_id = post(creds, chat, "interactive" if params.card else "post", content)
     result.sent = True
-    ctx.log(f"# sent to {chat.name}")
+    ctx.log(f"# {'replaced a card in' if params.update else 'sent to'} {chat.name}")
     return result
+
+
+def replace(creds: dict[str, str], chat: settings.SendChat, message_id: str, content: str) -> None:
+    """Replace a card the personal bot sent; Lark lets an app change only a card of its own."""
+    import httpx
+
+    client = make_client(creds["LARK_APP_ID"], creds["LARK_APP_SECRET"])
+    try:
+        client.patch(f"/im/v1/messages/{message_id}", {"content": content})
+    except client_module().LarkError as exc:
+        _, detail = load_tool_module("lark-app-access").classify(exc)
+        raise ToolError(f"Lark refused to replace the card in {chat.name} ({detail})") from exc
+    except httpx.HTTPError as exc:
+        raise ToolError(
+            f"Cannot reach Lark to replace the card ({type(exc).__name__}); it may or may not have changed"
+        ) from exc
+    finally:
+        client.close()
 
 
 def post(creds: dict[str, str], chat: settings.SendChat, kind: str, content: str) -> str | None:
@@ -242,7 +281,8 @@ def render(result: SendResult) -> str:
         title = f"Title: {result.title}\n" if result.title else ""
         return f"Dry run, nothing sent. {would}:\n{title}{result.text}\n"
     cut = f" {result.cut} more were cut." if result.cut else ""
-    return f"Sent to {result.to}: {result.characters} characters.{cut}\n"
+    did = "Replaced the card in" if result.updated else "Sent to"
+    return f"{did} {result.to}: {result.characters} characters.{cut}\n"
 
 
 TOOL = Tool(
@@ -262,5 +302,5 @@ TOOL = Tool(
         'shed lark-send --title "Build failed" --text "pms-qat #2368 failed on finance-ai" --dry-run',
         'shed lark-send --to "Team Alpha" --text "Deployed release-2.0.12 to QAT"',
     ),
-    version="0.2.0",
+    version="0.3.0",
 )
