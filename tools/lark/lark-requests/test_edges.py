@@ -98,7 +98,7 @@ def test_with_no_default_chat_nothing_is_read_or_started(world: Any) -> None:
     (world.folder / "lark.toml").write_text("", encoding="utf-8")
     assert failed(world, work=True) == (
         "Nothing is configured to send to, so Lark is read-only. "
-        'Allow a chat on the dashboard\'s "Lark sending" page'
+        'Allow a chat on the dashboard\'s "Lark messages" page'
     )
     assert (world.lark.calls, world.runner.started, world.state_files()) == ([], [], {})
 

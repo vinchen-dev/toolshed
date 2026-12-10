@@ -195,7 +195,10 @@ class _Check:
             self.notes.append(f"The next run reads {left} more of the messages the search found")
         if self.params.notify:
             if self.params.summary:
-                self._summarise(reader)
+                rules = summaries.reply_rules() if self.params.reply else ""
+                if self.params.reply and not rules:
+                    self.notes.append(summaries.NO_SKILL)
+                self._summarise(reader, rules)
             self._collect()
             self._announce()
         if complete and len(fresh) <= READ_CAP and not self._unfinished():
@@ -277,13 +280,15 @@ class _Check:
     def _leave_out(self, message_id: str, why: str) -> None:
         self.record.entries[message_id] = records.Entry(found_at=self.at_now, state="left-out", why=why)
 
-    def _summarise(self, reader: reading.Reader) -> None:
-        """Start a summary for each new mention, unless so many are new that they go out combined at once."""
+    def _summarise(self, reader: reading.Reader, rules: str) -> None:
+        """Start a summary for each new mention, unless so many are new that they go out combined at once.
+
+        `rules` is the dev-reply skill, for the reply; empty when no reply is asked for or it is missing.
+        """
         batching = importlib.import_module(f"{load_tool_module('lark-send').__package__}.batching")
         if len(self.found) > batching.SINGLE_MAX:
             return
         runner = make_runner()
-        rules = summaries.reply_rules() if self.params.reply else ""
         started: list[tuple[int, Any]] = []
         for found in list(self.found):
             message, names = self.read[found.message_id]

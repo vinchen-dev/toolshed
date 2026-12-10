@@ -37,6 +37,9 @@ SKILL_PLACES: tuple[str, ...] = (
 """Where the dev-reply skill may be installed; the first that exists gives a reply its rules."""
 SNIPPET = "snippet.txt"
 NOT_FOUND = "Claude Code was not found on the path or in its usual install places"
+NO_SKILL = (
+    "The dev-reply skill was not found on this machine, so suggested replies follow the tool's short rule"
+)
 PROMPT = "Read the file request.md in this folder and write the summary it asks for."
 INSTRUCTIONS = (
     "A scheduled job started you to write a short summary, for the owner, of a Lark message that mentions "

@@ -86,7 +86,7 @@ def test_with_nothing_on_the_send_list_nothing_is_sent(
         configure(tmp_path, text)
     assert refused(text="hello") == (
         "Nothing is configured to send to, so Lark is read-only. "
-        'Allow a chat on the dashboard\'s "Lark sending" page'
+        'Allow a chat on the dashboard\'s "Lark messages" page'
     )
     assert (bot.built, bot.posts) == ([], [])
 
@@ -104,7 +104,7 @@ def test_without_a_default_the_destination_must_be_named(bot: FakeBot, tmp_path:
     configure(tmp_path, TWO_CHATS.replace('default = "Owner and bot"\n', ""))
     assert refused(text="hello") == (
         "No default send chat is set. Pass --to with one of: Owner and bot, Team Alpha, "
-        'or pick a default on the dashboard\'s "Lark sending" page'
+        'or pick a default on the dashboard\'s "Lark messages" page'
     )
     assert bot.posts == []
 

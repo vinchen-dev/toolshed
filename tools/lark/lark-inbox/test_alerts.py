@@ -105,7 +105,7 @@ def test_with_an_empty_send_list_nothing_is_posted_until_a_default_chat_exists(w
     world.lark.add(mention("om_1", at=NOW + 30))
     assert failed(world, notify=True) == (
         "Nothing is configured to send to, so Lark is read-only. "
-        'Allow a chat on the dashboard\'s "Lark sending" page'
+        'Allow a chat on the dashboard\'s "Lark messages" page'
     )
     settings.write_text(SEND_LIST, encoding="utf-8")
     world.now += MINUTE

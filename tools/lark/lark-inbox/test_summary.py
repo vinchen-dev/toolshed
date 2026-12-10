@@ -366,3 +366,24 @@ def test_a_credential_in_a_drafted_reply_is_cut_line_by_line(world: Any) -> None
     assert cards(world)[0]["parts"][6]["content"] == (
         "> Use the shared account.\n> (line withheld: it mentions credentials)"
     )
+
+
+def test_a_missing_dev_reply_skill_is_said_in_the_result_of_every_run_that_drafts_replies(
+    world: Any, monkeypatch: Any, tmp_path: Path
+) -> None:
+    begun(world)
+    missing = (
+        "The dev-reply skill was not found on this machine, so suggested replies follow the tool's short rule"
+    )
+    result, text = world.run(notify=True, summary=True, reply=True)
+    assert result.notes == [missing]
+    assert f"note: {missing}" in text.splitlines()
+    result, _ = world.run(notify=True, summary=True)
+    assert result.notes == []
+    skill = tmp_path / "skills" / "dev-reply" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("# dev-reply\n", encoding="utf-8")
+    summaries = importlib.import_module(f"{module.__package__}.summaries")
+    monkeypatch.setattr(summaries, "SKILL_PLACES", (str(skill),))
+    result, _ = world.run(notify=True, summary=True, reply=True)
+    assert result.notes == []

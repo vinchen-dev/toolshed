@@ -34,7 +34,7 @@ _HARMLESS = str.maketrans({"<": "(", ">": ")", "[": "(", "]": ")", "`": "'", "~"
 _BY_NUMBER = {ord(mark): f"&#{ord(mark)};" for mark in "&<>[]*_`~\\#|"}
 SEND_PATH = "/im/v1/messages?receive_id_type=chat_id"
 SEND_PERMISSION = "im:message:send_as_bot"
-PAGE = 'the dashboard\'s "Lark sending" page'
+PAGE = 'the dashboard\'s "Lark messages" page'
 
 
 class Input(BaseModel):
@@ -249,9 +249,10 @@ TOOL = Tool(
     name="lark-send",
     description=(
         "Post a text message, with an optional title, to the owner's Lark as the personal bot. It can only "
-        "reach a chat on the send list the owner keeps on the dashboard's Lark sending page: with no --to it "
-        "posts to the list's default chat, and a chat id, a person or any chat not on the list is refused. "
-        "Use it to tell the owner something, for example that a long task has finished. It never tags anyone."
+        "reach a chat on the send list the owner keeps on the dashboard's Lark messages page: with no --to "
+        "it posts to the list's default chat, and a chat id, a person or any chat not on the list is "
+        "refused. Use it to tell the owner something, for example that a long task has finished. It never "
+        "tags anyone."
     ),
     input=Input,
     run=run,

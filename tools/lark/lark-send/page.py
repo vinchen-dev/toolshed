@@ -18,7 +18,7 @@ from shed.ui import esc, pill
 from . import settings
 from .tool import client_module, login_module
 
-TITLE = "Lark sending"
+TITLE = "Lark messages"
 ROUTE = "/page/lark-send"
 LIST_PAGES = 5
 PAGE_SIZE = 100
