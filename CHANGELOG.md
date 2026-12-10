@@ -6,6 +6,11 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+### Fixed
+
+- `lark-requests`: a session is given only the read-only tools of switched-on features, so `--check` no
+  longer names a switched-off feature's tools as ones it cannot see.
+
 ## [0.12.0] - 2026-12-09
 
 ### Added
@@ -390,18 +395,19 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 | Tool | Version | Since |
 |---|---|---|
-| api-call, git-context, log-watch, sls-logs, sls-csv, lark-approval, lark-attachments, lark-doc, lark-files | 0.1.0 | first version |
+| api-call, git-context, log-watch, sls-csv, lark-approval, lark-attachments, lark-doc, lark-files | 0.1.0 | first version |
+| sls-logs | 0.2.0 | `--newest-first` (0.1.0 was the first version) |
 | bdo-incidents | 0.2.0 | session state in the result |
 | browser-fetch, social-search | 0.1.0 | first version |
 | product-search | 0.2.0 | no `shop` field (0.1.0 was the first version) |
 | lark-bitable, mongo-query, mongo-index-diff, redis-get, session-stats, transcript-digest, graph-query, deployed-version, branch-diff, version-stamp, npm-deps-check, meegle-search, meegle-item | 0.1.0 | first version |
-| error-trace | 0.1.0 | first version |
+| error-trace, proposal-logs, meegle-todo | 0.1.0 | first version |
 | agent-watch | 0.2.0 | `started` on each session (0.1.0 was the first version) |
 | sls-login | 0.2.0 | `--minutes` at most 60 (0.1.0 was the first version) |
 | lark-app-access | 0.3.0 | the `user-read-message` and `user-members` probes under `--user` (0.2.0 added `--user`, `--group` and `--private-group`; 0.1.0 was the first version) |
 | lark-login | 0.1.0 | first version |
-| lark-send | 0.1.0 | first version |
-| lark-inbox | 0.1.0 | first version |
+| lark-send | 0.3.0 | `--update` replaces a card sent earlier (0.2.0 added `--card` and `--part`; 0.1.0 was the first version) |
+| lark-inbox | 0.4.0 | `--investigate` (0.3.0 added `--logs`; 0.2.0 added `--summary`, `--reply`, `--model` and `--card`; 0.1.0 was the first version) |
 | lark-requests | 0.1.0 | first version |
 | jobs-status | 0.2.0 | `off_feature` on each job (0.1.0 was the first version) |
 | vault-recall | 0.2.0 | moved to `core/vault`; `--open` removed, `--all` added, result per project (0.1.0 was the first version) |
