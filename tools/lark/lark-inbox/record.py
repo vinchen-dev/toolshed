@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from shed.registry import load_tool_module
 
-State = Literal["announced", "before", "listed", "left-out", "refused", "unreadable"]
+State = Literal["announced", "before", "listed", "left-out", "refused", "summarising", "unreadable"]
 """A mention alert was posted (announced), it was there before alerts began (before), it is in the default
 chat and only shown (listed), or it is not a mention of the owner (left-out). Lark would not show it on one
 run and the next reads it again (refused), or would not twice and the owner was told so (unreadable)."""
@@ -28,6 +28,10 @@ class Entry(BaseModel):
     group: str = ""
     sender: str = ""
     in_thread: bool = False
+    position: str = ""
+    pid: int = 0
+    """The session that writes its summary, while its state is summarising."""
+    started_at: int = 0
 
 
 class Record(BaseModel):

@@ -97,6 +97,24 @@ def test_a_mention_in_the_default_chat_is_listed_and_not_announced(world: Any) -
     assert (result.new, result.not_announced) == (1, 0)
 
 
+def test_the_owners_own_mention_of_themself_counts_as_a_test_in_the_default_chat_and_nowhere_else(
+    world: Any,
+) -> None:
+    begun(world)
+    world.lark.add(
+        mention("om_test", "@_user_1 check the logs", at=NOW + 30, chat="oc_private", sender="ou_owner"),
+        mention("om_note", "@_user_1 a note to myself", at=NOW + 40, chat="oc_ops", sender="ou_owner"),
+    )
+    result, _ = world.run(notify=True)
+    assert [(chat, title) for chat, title, _ in world.bot.sent()] == [
+        ("oc_private", "Owner mentioned you in Owner and bot")
+    ]
+    assert [(m.message_id, m.announced) for m in result.mentions] == [("om_test", True)]
+    world.now += MINUTE
+    world.run(notify=True)
+    assert len(world.bot.posts) == 1
+
+
 def state_files(world: Any) -> dict[str, bytes]:
     """Every file under the state folder with its bytes, so a test can tell whether a run wrote anything."""
     files = [file for file in (world.folder / "state").rglob("*") if file.is_file()]
@@ -180,6 +198,22 @@ def test_a_refused_search_says_how_to_see_what_the_sign_in_can_read(world: Any) 
         "`shed lark-app-access --user` shows what the sign-in can read"
     )
     assert world.bot.posts == []
+
+
+def test_the_link_opens_the_group_at_the_message_when_lark_gives_its_position(world: Any) -> None:
+    begun(world)
+    world.lark.add(
+        mention("om_1", at=NOW + 30, message_position="83"),
+        mention("om_2", at=NOW + 40),
+        mention("om_3", at=NOW + 50, message_position="8;3"),
+    )
+    result, _ = world.run(notify=True)
+    at_the_message = OPS_LINK + "&position=83"
+    assert [text.splitlines()[-1] for _, _, text in world.bot.sent()] == [at_the_message, OPS_LINK, OPS_LINK]
+    assert [m.link for m in result.mentions] == [OPS_LINK, OPS_LINK, at_the_message]
+    world.now += MINUTE
+    result, _ = world.run()
+    assert [m.link for m in result.mentions] == [OPS_LINK, OPS_LINK, at_the_message]
 
 
 def test_a_mention_leaves_the_inbox_seven_days_on(world: Any) -> None:

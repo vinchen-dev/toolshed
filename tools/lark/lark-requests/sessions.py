@@ -7,8 +7,10 @@ else it tries is refused without asking.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -58,6 +60,7 @@ PLACES = (
     "/usr/local/bin/claude",
 )
 NVM = "~/.nvm/versions/node"
+_PLAIN_NAME = re.compile(r"[A-Za-z0-9_-]{1,80}")
 INSTRUCTIONS = """\
 The owner's scheduled job started you to investigate a request they made from Lark. Nobody is at the keyboard.
 - Investigate and change nothing. You can read and search files in this project folder and call the \
@@ -75,6 +78,19 @@ class Home:
     """The folder of one session's own files; its path on a command line marks the process as that session."""
 
     path: Path
+
+    @classmethod
+    def named(cls, parent: Path, name: str) -> Home:
+        """The folder for one message under `parent`, named by its id when that is safe as a file name."""
+        safe = name if _PLAIN_NAME.fullmatch(name) else hashlib.sha256(name.encode()).hexdigest()
+        return cls(parent / safe[:80])
+
+    def emptied(self) -> Home:
+        """Make the folder empty and the owner's alone; an OSError means it could not be."""
+        shutil.rmtree(self.path, ignore_errors=True)
+        self.path.mkdir(parents=True, exist_ok=True)
+        self.path.chmod(0o700)
+        return self
 
     @property
     def request(self) -> Path:
@@ -118,10 +134,14 @@ def _served(groups: dict[str, list[str]]) -> list[str]:
 
 
 def mcp_config(groups: dict[str, list[str]]) -> str:
-    """The one MCP server a session gets: this shed, serving the groups that hold a read-only tool."""
-    flags = [part for group in _served(groups) for part in ("--group", group)]
+    """The one MCP server a session gets: this shed, serving the groups that hold a read-only tool.
+
+    A session given no groups gets no server at all.
+    """
+    served = _served(groups)
+    flags = [part for group in served for part in ("--group", group)]
     server = {"command": sys.executable, "args": ["-m", "shed.cli", "mcp", *flags]}
-    return json.dumps({"mcpServers": {SERVER: server}})
+    return json.dumps({"mcpServers": {SERVER: server} if served else {}})
 
 
 def command(
@@ -133,20 +153,27 @@ def command(
     budget: float,
     model: str | None,
     groups: dict[str, list[str]],
+    instructions: str = INSTRUCTIONS,
+    built_in: tuple[str, ...] = BUILT_IN,
+    turns: int = MAX_TURNS,
 ) -> list[str]:
-    """The command line of one session, which may read its own folder beside the project."""
-    may = allowed(groups)
-    served = [name for group in _served(groups) for name in groups[group]]
+    """The command line of one session, which may read its own folder beside the one it is started in."""
+    may = [f"mcp__{SERVER}__{name}" for name in allowed(groups)]
+    served = [f"mcp__{SERVER}__{name}" for group in _served(groups) for name in groups[group]]
     args = [claude, "-p", prompt, "--output-format", "json", "--session-id", session_id]
     # Restricted mode keeps the file tools to the session's folders and ignores every settings file, so no
     # rule of the owner's or the project's can widen what a session may do.
-    args += ["--restricted", "--tools", ",".join(BUILT_IN), "--permission-mode", "dontAsk"]
+    args += ["--restricted", "--tools", ",".join(built_in), "--permission-mode", "dontAsk"]
     args += ["--strict-mcp-config", "--mcp-config", str(home.servers), "--add-dir", str(home.path)]
-    args += ["--max-budget-usd", f"{budget:g}", "--max-turns", str(MAX_TURNS)]
-    args += ["--append-system-prompt", INSTRUCTIONS]
-    args += ["--allowedTools", *(f"mcp__{SERVER}__{name}" for name in may)]
+    args += ["--max-budget-usd", f"{budget:g}", "--max-turns", str(turns)]
+    args += ["--append-system-prompt", instructions]
+    # A flag that takes a list is left out when the list is empty, or it would take the next flag for a value.
+    if may:
+        args += ["--allowedTools", *may]
     # A tool the server holds and the session may not call is taken out of its sight as well.
-    args += ["--disallowedTools", *(f"mcp__{SERVER}__{name}" for name in served if name not in may)]
+    refused = [name for name in served if name not in may]
+    if refused:
+        args += ["--disallowedTools", *refused]
     return [*args, "--model", model] if model else args
 
 

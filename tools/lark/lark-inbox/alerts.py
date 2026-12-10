@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 from shed.lib.manila import MANILA
 
@@ -17,8 +18,12 @@ def manila(at: int) -> str:
     return datetime.fromtimestamp(at, MANILA).strftime("%Y-%m-%d %H:%M")
 
 
-def link(chat_id: str) -> str:
-    return LINK + chat_id
+def link(chat_id: str, position: str = "") -> str:
+    """A link that opens the group, at the message when its position in the chat is known.
+
+    The position parameter is the one Lark's own CLI builds a message link with; Lark does not document it.
+    """
+    return f"{LINK}{chat_id}&position={position}" if position else LINK + chat_id
 
 
 def cut(text: str, width: int) -> str:
@@ -36,6 +41,37 @@ class Found:
     sender: str
     in_thread: bool
     snippet: str
+    position: str = ""
+    summary: str = ""
+    reply: str = ""
+    """A draft of what the owner could answer, when one was asked for and written."""
+
+    def _said(self) -> str:
+        """The summary, when one was written, above the start of the message."""
+        if not self.summary:
+            return self.snippet
+        lines = [f"Summary: {self.summary.replace('**', '')}"]
+        if self.reply:
+            lines.append(f"Suggested reply: {' '.join(self.reply.split())}")
+        return "\n".join([*lines, self.snippet])
+
+    def card(self) -> dict[str, Any]:
+        """This mention as a card for lark-send, laid out as Lark previews a message: who and when, the
+        message, then the summary when there is one and a button that opens the group at the message."""
+        thread = ", in a thread" if self.in_thread else ""
+        sender = cut(self.sender, SENDER_WIDTH)
+        parts = [f"plain: {self.snippet}", "rule"]
+        if self.summary:
+            parts.append(f"text: {self.summary}")
+        if self.reply:
+            parts += ["rule", "text: **Suggested reply**", f"quote: {self.reply}"]
+        parts.append(f"button: View Details | {link(self.chat_id, self.position)}")
+        return {
+            "title": f"Mention in {cut(self.group, GROUP_WIDTH)}",
+            "text": f"**{sender[:1].upper()}{sender[1:]}**  {manila(self.at)}{thread}",
+            "card": True,
+            "part": parts,
+        }
 
     def title(self) -> str:
         sender = cut(self.sender, SENDER_WIDTH)
@@ -43,13 +79,13 @@ class Found:
 
     def text(self) -> str:
         thread = ", in a thread" if self.in_thread else ""
-        return f"{manila(self.at)}{thread}\n{self.snippet}\n{link(self.chat_id)}"
+        return f"{manila(self.at)}{thread}\n{self._said()}\n{link(self.chat_id, self.position)}"
 
     def entry(self) -> str:
         """This mention inside a combined mention alert."""
         thread = " · in a thread" if self.in_thread else ""
         head = f"{manila(self.at)} · {cut(self.group, GROUP_WIDTH)} · {cut(self.sender, SENDER_WIDTH)}"
-        return f"{head}{thread}\n{self.snippet}\n{link(self.chat_id)}"
+        return f"{head}{thread}\n{self._said()}\n{link(self.chat_id, self.position)}"
 
 
 @dataclass(frozen=True, slots=True)

@@ -147,7 +147,7 @@ def check_session(params: Input, ctx: ToolContext) -> Requests:
     settings = _settings(params)
     home = records.check_home()
     try:
-        records.fresh(home)
+        home.emptied()
     except OSError as exc:
         why = exc.strerror or type(exc).__name__
         raise ToolError(f"Could not make the folder {home.path} for the session ({why})") from exc

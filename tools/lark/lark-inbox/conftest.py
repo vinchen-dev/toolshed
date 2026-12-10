@@ -28,4 +28,11 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     monkeypatch.setattr(module, "make_user_client", lambda *_: made.lark)
     monkeypatch.setattr(load_tool_module("lark-send"), "make_client", made.bot.make_client)
     monkeypatch.setattr(module, "now", lambda: made.now)
+    # lark-requests owns the stand-in for Claude Code; it is loaded here, after this tool's own fakes.
+    sessions = importlib.import_module(f"{load_tool_module('lark-requests').__package__}.fakes")
+    made.runner = sessions.FakeRunner()
+    monkeypatch.setattr(module, "make_runner", lambda: made.runner)
+    # No test reads the real home folder: by default the dev-reply skill is nowhere to be found.
+    summaries = importlib.import_module(f"{module.__package__}.summaries")
+    monkeypatch.setattr(summaries, "SKILL_PLACES", ())
     return made

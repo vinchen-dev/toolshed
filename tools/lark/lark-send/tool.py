@@ -22,6 +22,16 @@ from . import settings
 
 TEXT_CAP = 4000
 TITLE_CAP = 100
+PLAIN_CAP = 1500
+NOTE_CAP = 200
+PART_KINDS = (
+    'A card part is "text: …", "plain: …", "quote: …", "block: …", "note: …", "rule" or '
+    '"button: words | https://…"'
+)
+BUTTON = 'A card button is "button: words | https://…": it needs words and an https link'
+# In a card's body Lark reads tags, links and code marks; each is swapped for a look-alike that it does not.
+_HARMLESS = str.maketrans({"<": "(", ">": ")", "[": "(", "]": ")", "`": "'", "~": "-", "\\": "/"})
+_BY_NUMBER = {ord(mark): f"&#{ord(mark)};" for mark in "&<>[]*_`~\\#|"}
 SEND_PATH = "/im/v1/messages?receive_id_type=chat_id"
 SEND_PERMISSION = "im:message:send_as_bot"
 PAGE = 'the dashboard\'s "Lark sending" page'
@@ -32,6 +42,17 @@ class Input(BaseModel):
     title: str | None = Field(None, description="Optional title shown above the text")
     to: str | None = Field(
         None, description="Name of a chat on the send list (default: the list's default chat)"
+    )
+    card: bool = Field(
+        False,
+        description="Send a card instead of a plain message: the title is its header and the text its body, "
+        "where **double asterisks** make bold and nothing else is markup",
+    )
+    part: list[str] = Field(
+        default_factory=list,
+        description="With --card: what follows the body, in the order given. Each is `text: …` (bold marks "
+        "work), `plain: …` (shown exactly as typed), `quote: …` (a quoted passage, as typed), `block: …` "
+        "(a code block), `note: …` (small and grey), `rule` (a dividing line) or `button: words | https://…`",
     )
     dry_run: bool = Field(False, description="Show what would be sent and where, without sending")
     env_file: str | None = Field(
@@ -49,6 +70,7 @@ class SendResult(BaseModel):
     characters: int
     cut: int = 0
     dry_run: bool = False
+    card: bool = False
     title: str = ""
     text: str
 
@@ -100,9 +122,74 @@ def prepared(text: str) -> tuple[str, int, int]:
     return text, len(text), 0
 
 
+def _cut(text: str, cap: int) -> str:
+    text = text.strip()
+    return text if len(text) <= cap else text[: cap - 1] + "…"
+
+
+def bold_only(text: str) -> str:
+    """The text as a card's body, where `**pairs**` make bold and nothing else is markup."""
+    parts = [part.replace("*", "") for part in text.translate(_HARMLESS).split("**")]
+    if len(parts) % 2 == 0:  # a mark without its pair makes nothing bold
+        return "".join(parts)
+    marked = (f"**{part.strip()}**" if at % 2 and part.strip() else part for at, part in enumerate(parts))
+    return "".join(marked)
+
+
+def _part(spec: str) -> dict[str, Any]:
+    """One part of a card from its `kind: content` form; only a `text` part is read for bold."""
+    kind, _, content = (piece.strip() for piece in spec.partition(":"))
+    if kind == "rule" and not content:
+        return {"tag": "hr"}
+    if kind == "text" and content:
+        return {"tag": "markdown", "content": bold_only(content)}
+    if kind == "plain" and content:
+        return {"tag": "div", "text": {"tag": "plain_text", "content": _cut(content, PLAIN_CAP)}}
+    if kind == "quote" and content:
+        # Each character that Lark's markdown would read is sent by its number, so the passage shows as typed.
+        typed = _cut(content, PLAIN_CAP).translate(_BY_NUMBER)
+        return {"tag": "markdown", "content": "\n".join(f"> {line}" for line in typed.splitlines())}
+    if kind == "block" and content:
+        # Inside a code block nothing is read as markup; three backticks would end it, so they are swapped.
+        fenced = _cut(content, PLAIN_CAP).replace("```", "'''")
+        return {"tag": "markdown", "content": f"```\n{fenced}\n```"}
+    if kind == "note" and content:
+        small = {"tag": "plain_text", "content": _cut(content, NOTE_CAP), "text_size": "notation"}
+        return {"tag": "div", "text": {**small, "text_color": "grey"}}
+    if kind == "button":
+        words, _, url = (piece.strip() for piece in content.rpartition(" | "))
+        if not words or not url.startswith("https://"):
+            raise ToolError(BUTTON)
+        label = {"tag": "plain_text", "content": words}
+        opens = [{"type": "open_url", "default_url": url}]
+        return {"tag": "button", "type": "default", "text": label, "behaviors": opens}
+    raise ToolError(f'{PART_KINDS}, not "{spec}"')
+
+
+def card(parts: list[str], title: str, text: str) -> str:
+    """The card in Lark's 2.0 form, which has the quoted passage: the text as its body, then each part."""
+    head = {"header": {"template": "blue", "title": {"tag": "plain_text", "content": title}}} if title else {}
+    elements = [{"tag": "markdown", "content": bold_only(text)}, *(_part(spec) for spec in parts)]
+    whole = {"schema": "2.0", "config": {"update_multi": True}, **head, "body": {"elements": elements}}
+    return json.dumps(whole, ensure_ascii=False)
+
+
+def rich_text(title: str, text: str) -> str:
+    """One rich-text message of a single text element."""
+    # Lark turns `<at ...>` inside a text element into a real mention (seen live, 2026-12-01).
+    # Escaped text with un_escape is stored and shown as the characters typed, and tags nobody.
+    element = {"tag": "text", "text": html.escape(text, quote=False), "un_escape": True}
+    return json.dumps({"en_us": {"title": title, "content": [[element]]}}, ensure_ascii=False)
+
+
 def run(params: Input, ctx: ToolContext) -> SendResult:
+    if params.part and not params.card:
+        raise ToolError("--part belongs to a card: add --card")
     chat = destination(settings.send_list(settings.load()), params.to)
     text, characters, cut = prepared(params.text)
+    title = (params.title or "").strip()[:TITLE_CAP]
+    # A card is built before anything is sent, so a part that is not understood stops the run here.
+    content = card(params.part, title, text) if params.card else rich_text(title, text)
     result = SendResult(
         sent=False,
         to=chat.name,
@@ -110,32 +197,25 @@ def run(params: Input, ctx: ToolContext) -> SendResult:
         characters=characters,
         cut=cut,
         dry_run=params.dry_run,
-        title=(params.title or "").strip()[:TITLE_CAP],
+        card=params.card,
+        title=title,
         text=text,
     )
     if params.dry_run:
         return result
     env_file = ctx.cwd / Path(params.env_file).expanduser() if params.env_file else login_module().ENV_FILE
     creds = login_module().credentials(env_file)
-    result.message_id = post(creds, chat, result.title, text)
+    result.message_id = post(creds, chat, "interactive" if params.card else "post", content)
     result.sent = True
     ctx.log(f"# sent to {chat.name}")
     return result
 
 
-def post(creds: dict[str, str], chat: settings.SendChat, title: str, text: str) -> str | None:
-    """Send one rich-text message of a single text element; the id Lark gave it, when it gave one."""
+def post(creds: dict[str, str], chat: settings.SendChat, kind: str, content: str) -> str | None:
+    """Send one message of the given kind; the id Lark gave it, when it gave one."""
     import httpx
 
-    # Lark turns `<at ...>` inside a text element into a real mention (seen live, 2026-12-01).
-    # Escaped text with un_escape is stored and shown as the characters typed, and tags nobody.
-    element = {"tag": "text", "text": html.escape(text, quote=False), "un_escape": True}
-    content = {"en_us": {"title": title, "content": [[element]]}}
-    body = {
-        "receive_id": chat.chat_id,
-        "msg_type": "post",
-        "content": json.dumps(content, ensure_ascii=False),
-    }
+    body = {"receive_id": chat.chat_id, "msg_type": kind, "content": content}
     client = make_client(creds["LARK_APP_ID"], creds["LARK_APP_SECRET"])
     try:
         answer = client.post(SEND_PATH, body)
@@ -181,5 +261,5 @@ TOOL = Tool(
         'shed lark-send --title "Build failed" --text "pms-qat #2368 failed on finance-ai" --dry-run',
         'shed lark-send --to "Team Alpha" --text "Deployed release-2.0.12 to QAT"',
     ),
-    version="0.1.0",
+    version="0.2.0",
 )

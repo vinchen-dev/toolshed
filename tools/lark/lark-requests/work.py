@@ -197,7 +197,7 @@ class Work:
         home = records.home(request.message_id)
         write = sign_in_module().write_owner_only
         try:
-            records.fresh(home)
+            home.emptied()
             write(home.request, material.request_file(said, kept, len(pieces) - len(kept)))
             write(home.title, posts.findings_title(material.unlinked(said)))
         except OSError as exc:

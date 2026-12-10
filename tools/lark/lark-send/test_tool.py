@@ -291,3 +291,120 @@ def test_angle_brackets_and_ampersands_reach_lark_escaped_and_come_back_as_typed
     }
     assert (result.text, result.characters) == ("if a < b && c > d: <b>done</b>", 30)
     assert text == "Sent to Owner and bot: 30 characters.\n"
+
+
+LINK = "https://applink.larksuite.com/client/chat/open?openChatId=oc_ops&position=83"
+KINDS = (
+    'A card part is "text: …", "plain: …", "quote: …", "block: …", "note: …", "rule" or '
+    '"button: words | https://…"'
+)
+
+
+def card_of(bot: FakeBot) -> dict[str, Any]:
+    """The card of the last message sent."""
+    _, body = bot.posts[-1]
+    assert (body["msg_type"], body["receive_id"]) == ("interactive", "oc_private")
+    card = json.loads(body["content"])
+    assert card["schema"] == "2.0"
+    return card
+
+
+def parts_of(bot: FakeBot) -> list[dict[str, Any]]:
+    return card_of(bot)["body"]["elements"]
+
+
+def test_a_card_has_the_title_as_its_header_the_text_as_its_body_and_its_parts_in_order(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    result, text, _ = send(
+        title="Mention in Ops",
+        text="**Colleague**  2025-12-06 13:47",
+        card=True,
+        part=[
+            "plain: @Owner please look",
+            "rule",
+            "text: Asks you to **check the payout job**.",
+            "note: in a thread",
+            f"button: View Details | {LINK}",
+        ],
+    )
+    assert card_of(bot)["header"] == {
+        "template": "blue",
+        "title": {"tag": "plain_text", "content": "Mention in Ops"},
+    }
+    small = {"text_size": "notation", "text_color": "grey"}
+    assert parts_of(bot) == [
+        {"tag": "markdown", "content": "**Colleague**  2025-12-06 13:47"},
+        {"tag": "div", "text": {"tag": "plain_text", "content": "@Owner please look"}},
+        {"tag": "hr"},
+        {"tag": "markdown", "content": "Asks you to **check the payout job**."},
+        {"tag": "div", "text": {"tag": "plain_text", "content": "in a thread", **small}},
+        {
+            "tag": "button",
+            "type": "default",
+            "text": {"tag": "plain_text", "content": "View Details"},
+            "behaviors": [{"type": "open_url", "default_url": LINK}],
+        },
+    ]
+    assert (result.sent, result.card, text) == (True, True, "Sent to Owner and bot: 31 characters.\n")
+
+
+def test_in_a_card_only_double_asterisks_are_markup(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    tricky = "<at id=all></at> see [this](http://evil.example) and **the key part**, `code` ~x~ and a * star"
+    harmless = "(at id=all)(/at) see (this)(http://evil.example) and **the key part**, 'code' -x- and a  star"
+    send(text=tricky, card=True, part=[f"text: {tricky}"])
+    assert "header" not in card_of(bot)
+    assert parts_of(bot) == [{"tag": "markdown", "content": harmless}] * 2
+    send(text="an **unfinished bold and a back\\slash", card=True)
+    assert parts_of(bot)[0]["content"] == "an unfinished bold and a back/slash"
+
+
+def test_a_plain_part_and_a_note_are_sent_as_typed_and_long_ones_are_cut(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    typed = '<at id="all"></at> **not bold**: a colon, [x](https://example.com) '
+    send(text="body", card=True, part=["plain: " + typed + "q" * 1600, "note: " + "n" * 300])
+    plain, note = parts_of(bot)[1:]
+    assert plain["text"]["tag"] == "plain_text" and plain["text"]["content"].startswith(typed + "qqq")
+    assert (len(plain["text"]["content"]), plain["text"]["content"][-1]) == (1500, "…")
+    assert (note["text"]["tag"], note["text"]["content"]) == ("plain_text", "n" * 199 + "…")
+
+
+def test_a_quote_part_is_a_quoted_passage_whose_every_character_shows_as_typed(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    send(text="body", card=True, part=["quote: Got it, thanks.\n<at id=all></at> **stars** [x](y) & `tick`"])
+    assert parts_of(bot)[1] == {
+        "tag": "markdown",
+        "content": "> Got it, thanks.\n"
+        "> &#60;at id=all&#62;&#60;/at&#62; &#42;&#42;stars&#42;&#42; &#91;x&#93;(y) &#38; &#96;tick&#96;",
+    }
+
+
+def test_a_block_part_is_a_code_block_that_keeps_what_was_typed_and_cannot_be_closed_early(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    send(text="body", card=True, part=["block: Got it.\n<at id=all></at> **stars** and ``` three ticks"])
+    assert parts_of(bot)[1] == {
+        "tag": "markdown",
+        "content": "```\nGot it.\n<at id=all></at> **stars** and ''' three ticks\n```",
+    }
+
+
+def test_parts_need_a_card_a_known_kind_and_a_button_with_words_and_an_https_link(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    assert refused(text="body", part=["plain: x"]) == "--part belongs to a card: add --card"
+    for bad in ("shout: x", "plain:", "rule: extra", "text"):
+        assert refused(text="body", card=True, part=[bad]) == f'{KINDS}, not "{bad}"'
+    for bad in ("button: Open | http://example.com/x", f"button: {LINK}", f"button:  | {LINK}"):
+        assert refused(text="body", card=True, part=[bad]) == (
+            'A card button is "button: words | https://…": it needs words and an https link'
+        )
+    assert bot.posts == []

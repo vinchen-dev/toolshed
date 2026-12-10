@@ -65,6 +65,8 @@ class FakeLark:
         self.groups: Any = {"oc_ops": "Ops", "oc_team": "Team Alpha", "oc_private": "Owner and bot"}
         self.members: Any = {"ou_colleague": "Colleague", "ou_owner": "Owner"}
         self.search: Exception | None = None
+        self.history: dict[str, Any] = {}
+        """Chat or thread id to the messages said there that mention nobody, or to the error Lark answers."""
         self.honours_window = True
         self.calls: list[tuple[str, str, Any]] = []
 
@@ -106,8 +108,24 @@ class FakeLark:
             }
         }
 
+    def _listed(self, asked: dict[str, Any]) -> Any:
+        """A group's or a thread's messages, newest first; a group's stop at the end time asked for."""
+        container = asked["container_id"]
+        field = "thread_id" if asked["container_id_type"] == "thread" else "chat_id"
+        mentions = [m for m in self.messages.values() if isinstance(m, dict) and m.get(field) == container]
+        said = self.history.get(container, [])
+        if isinstance(said, Exception):
+            raise said
+        pool = [*said, *mentions]
+        if "end_time" in asked:
+            pool = [m for m in pool if int(m["create_time"]) // 1000 <= int(asked["end_time"])]
+        newest = sorted(pool, key=lambda m: int(m["create_time"]), reverse=True)
+        return {"data": {"items": newest[: int(asked["page_size"])], "has_more": False}}
+
     def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
         self.calls.append(("GET", path, params))
+        if path == "/im/v1/messages":
+            return self._listed(params or {})
         if path == "/im/v1/chats":
             answer, key = self.groups, "chat_id"
         elif path.endswith("/members"):
@@ -162,6 +180,8 @@ class World:
     def __init__(self, folder: Path) -> None:
         self.lark = FakeLark()
         self.bot = FakeBot()
+        self.runner: Any = None
+        """The stand-in for Claude Code, set by the fixture."""
         self.now = NOW
         self.folder = folder
         self.logs: list[str] = []

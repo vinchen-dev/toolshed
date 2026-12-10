@@ -79,6 +79,9 @@ class Message:
     """Mention placeholder to the id it stands for."""
     parent_id: str = ""
     """The message this one replies to, when it is a reply."""
+    position: str = ""
+    """Where the message sits in its chat, as Lark numbers it; empty when Lark gives none."""
+    thread_id: str = ""
 
 
 def _table(value: Any) -> dict[str, Any]:
@@ -98,6 +101,7 @@ def parse(item: dict[str, Any]) -> Message:
     sender = _table(item.get("sender"))
     named = [m for m in item.get("mentions") or [] if isinstance(m, dict)]
     created = str(item.get("create_time") or "0")
+    position = str(item.get("message_position") or "")
     return Message(
         message_id=str(item.get("message_id") or ""),
         chat_id=str(item.get("chat_id") or ""),
@@ -112,6 +116,8 @@ def parse(item: dict[str, Any]) -> Message:
         mentioned_ids=frozenset(str(m.get("id") or "") for m in named),
         mentioned_as={str(m.get("key") or ""): str(m.get("id") or "") for m in named},
         parent_id=str(item.get("parent_id") or ""),
+        position=position if position.isdigit() else "",
+        thread_id=str(item.get("thread_id") or ""),
     )
 
 
@@ -165,6 +171,26 @@ class Reader:
         if not found:
             raise Refused(0, f"GET {path} failed: code=0 msg={NO_MESSAGE}")
         return parse(found[0])
+
+    def before(self, message: Message, count: int) -> list[Message]:
+        """The messages that led to one, oldest first: those of its thread, or else those of its group."""
+        query: dict[str, Any] = {"sort_type": "ByCreateTimeDesc", "page_size": PAGE_SIZE // 2}
+        if message.thread_id:
+            query |= {"container_id_type": "thread", "container_id": message.thread_id}
+        else:
+            # Lark takes the end of a time window for a group, and none for a thread.
+            query |= {
+                "container_id_type": "chat",
+                "container_id": message.chat_id,
+                "end_time": str(message.at),
+            }
+        found = [parse(item) for item in items(self.ask(lambda: self._client.get(MESSAGES, query)))]
+        earlier = [
+            one
+            for one in found
+            if one.message_id != message.message_id and one.at <= message.at and not one.recalled
+        ]
+        return sorted(earlier, key=lambda one: one.at)[-count:]
 
     def _names(self, path: str, params: dict[str, Any], key: str) -> dict[str, str]:
         """Id to name from a paged list, bounded so one huge group cannot hold a run."""

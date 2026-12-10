@@ -7,9 +7,7 @@ the request is done or, at the latest, when its entry leaves the record.
 
 from __future__ import annotations
 
-import hashlib
 import importlib
-import re
 import shutil
 from typing import Literal
 
@@ -18,8 +16,6 @@ from pydantic import BaseModel
 from shed.registry import load_tool_module
 
 from .sessions import Home
-
-_PLAIN_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 State = Literal[
     "before",
@@ -94,22 +90,13 @@ pruned, locked, say_stopped = _STORE.pruned, _STORE.locked, _STORE.say_stopped
 
 
 def home(message_id: str) -> Home:
-    """The folder of one request's files, named by its message id when that is safe as a file name."""
-    name = message_id if _PLAIN_ID.fullmatch(message_id) else hashlib.sha256(message_id.encode()).hexdigest()
-    return Home(folder() / "requests" / name[:80])
+    """The folder of one request's files."""
+    return Home.named(folder() / "requests", message_id)
 
 
 def check_home() -> Home:
     """The folder of the session that --check starts."""
     return Home(folder() / "check")
-
-
-def fresh(target: Home) -> Home:
-    """Make the folder empty and the owner's alone; an OSError means it could not be."""
-    shutil.rmtree(target.path, ignore_errors=True)
-    target.path.mkdir(parents=True, exist_ok=True)
-    target.path.chmod(0o700)
-    return target
 
 
 def sweep(record: Record) -> None:

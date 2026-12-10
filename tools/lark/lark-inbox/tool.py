@@ -7,6 +7,7 @@ No message text is returned, logged or recorded: it travels only inside a mentio
 from __future__ import annotations
 
 import importlib
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field
 from shed import Tool, ToolContext, ToolError
 from shed.registry import load_tool, load_tool_module
 
-from . import alerts, reading
+from . import alerts, reading, summaries
 from . import record as records
 from .alerts import Alert, Found, Unreadable
 from .snippet import snippet
@@ -26,6 +27,8 @@ MARGIN_S = 3600
 READ_CAP = 30
 NO_NOTIFY = "run without --notify"
 STOPPED = "Mention alerts have stopped"
+CARD_WIDTH = 600
+"""How much of a message a card shows, where a plain alert shows the first 200 characters."""
 
 
 class Input(BaseModel):
@@ -33,6 +36,23 @@ class Input(BaseModel):
         False,
         description="Post a mention alert to the default chat on the send list for each mention not yet "
         "announced. The scheduled job sets it; without it nothing is posted or recorded",
+    )
+    summary: bool = Field(
+        False,
+        description="With --notify: add to each mention alert two or three lines on what is being asked, "
+        "written by a short Claude Code session that reads the message and what led to it. The alert then "
+        "arrives a minute or two later",
+    )
+    model: str | None = Field(None, description="The model that writes the summaries (default haiku)")
+    reply: bool = Field(
+        False,
+        description="With --summary: also draft the reply you could send, shown in a section of its own. It "
+        "is written by the rules of the dev-reply skill when that skill is installed",
+    )
+    card: bool = Field(
+        False,
+        description="With --notify: post each mention alert as a card, with the summary or the message as "
+        "its body, the message set apart under a summary, and a button that opens the group at the message",
     )
     limit: int = Field(50, ge=1, le=500, description="How many mentions to list, newest first")
     env_file: str | None = Field(
@@ -83,6 +103,11 @@ def make_user_client(app_id: str, app_secret: str) -> Any:
     return session_module().user_client(app_id, app_secret)
 
 
+def make_runner() -> Any:
+    """The piece that starts Claude Code for a summary and reaches it later, as a seam for tests."""
+    return summaries.sessions().Runner()
+
+
 def default_chat() -> str | None:
     """The chat id mention alerts go to, by lark-send's own rule; None when it would refuse to send."""
     send = load_tool_module("lark-send")
@@ -92,13 +117,16 @@ def default_chat() -> str | None:
         return None
 
 
-def _left_out(message: reading.Message, owner_id: str, since: int) -> str:
-    """Why a message the search returned is not a mention to tell the owner about, or '' when it is one."""
+def _left_out(message: reading.Message, owner_id: str, since: int, chat: str | None) -> str:
+    """Why a message the search returned is not a mention to tell the owner about, or '' when it is one.
+
+    The owner naming themself is left out, except in the default chat, where it is how they try an alert.
+    """
     if message.recalled:
         return "recalled"
     if owner_id not in message.mentioned_ids:
         return "does not name the owner"
-    if message.sender_id == owner_id:
+    if message.sender_id == owner_id and message.chat_id != chat:
         return "the owner's own message"
     return "older than seven days" if message.at < since else ""
 
@@ -112,6 +140,7 @@ def _entry(found: Found, state: records.State, at_now: int) -> records.Entry:
         group=found.group,
         sender=found.sender,
         in_thread=found.in_thread,
+        position=found.position,
     )
 
 
@@ -122,7 +151,7 @@ def _mention(message_id: str, described: Found | records.Entry, announced: bool)
         sender=described.sender,
         time=alerts.manila(described.at),
         in_thread=described.in_thread,
-        link=alerts.link(described.chat_id),
+        link=alerts.link(described.chat_id, described.position),
         announced=announced,
     )
 
@@ -143,6 +172,8 @@ class _Check:
         self.announced = 0
         self.posted = 0
         self.notes: list[str] = []
+        self.read: dict[str, tuple[reading.Message, reading.Names]] = {}
+        """Each new mention's message and the names beside it, for the session that summarises it."""
 
     def run(self, reader: reading.Reader) -> Inbox:
         record = self.record
@@ -163,6 +194,9 @@ class _Check:
             left = len(fresh) - READ_CAP
             self.notes.append(f"The next run reads {left} more of the messages the search found")
         if self.params.notify:
+            if self.params.summary:
+                self._summarise(reader)
+            self._collect()
             self._announce()
         if complete and len(fresh) <= READ_CAP and not self._unfinished():
             record.searched_until = self.at_now
@@ -194,13 +228,14 @@ class _Check:
             return
         names = reading.Names(reader)
         chat = default_chat()
+        shown = {"width": CARD_WIDTH} if self.params.card else {}
         for message_id in ids:
             try:
                 message = reader.message(message_id)
             except reading.Refused as exc:
                 self._refused(message_id, exc)
                 continue
-            why = _left_out(message, self.owner_id, self.since)
+            why = _left_out(message, self.owner_id, self.since, chat)
             if why:
                 self._leave_out(message_id, why)
                 continue
@@ -212,12 +247,14 @@ class _Check:
                 group=names.group(message.chat_id),
                 sender=names.sender(message),
                 in_thread=message.in_thread,
-                snippet=snippet(message.kind, message.content, message.mentioned),
+                snippet=snippet(message.kind, message.content, message.mentioned, **shown),
+                position=message.position,
             )
-            if chat and message.chat_id == chat:
+            if chat and message.chat_id == chat and message.sender_id != self.owner_id:
                 self.record.entries[message_id] = _entry(found, "listed", self.at_now)
             else:
                 self.found.append(found)
+                self.read[message_id] = (message, names)
         self.found.sort(key=lambda found: found.at)
         self.notes.extend(names.notes)
 
@@ -240,6 +277,69 @@ class _Check:
     def _leave_out(self, message_id: str, why: str) -> None:
         self.record.entries[message_id] = records.Entry(found_at=self.at_now, state="left-out", why=why)
 
+    def _summarise(self, reader: reading.Reader) -> None:
+        """Start a summary for each new mention, unless so many are new that they go out combined at once."""
+        batching = importlib.import_module(f"{load_tool_module('lark-send').__package__}.batching")
+        if len(self.found) > batching.SINGLE_MAX:
+            return
+        runner = make_runner()
+        rules = summaries.reply_rules() if self.params.reply else ""
+        started: list[tuple[int, Any]] = []
+        for found in list(self.found):
+            message, names = self.read[found.message_id]
+            try:
+                before = [(names.sender(one), one) for one in reader.before(message, summaries.BEFORE)]
+            except reading.Refused:
+                before = []
+            try:
+                request = summaries.request_file(found, message, before, self.params.reply, bool(rules))
+                pid = summaries.start(runner, found, request, self.params.model, rules)
+            except ToolError as exc:
+                self.notes.append(f"No summary for {found.message_id} ({exc})")
+                continue
+            entry = _entry(found, "summarising", self.at_now)
+            entry.pid, entry.started_at = pid, self.at_now
+            self.record.entries[found.message_id] = entry
+            self.found.remove(found)
+            records.save(self.record)
+            started.append((pid, summaries.home(found.message_id)))
+        ends = time.monotonic() + summaries.WAIT_S
+        for pid, target in started:
+            runner.wait(pid, target, max(ends - time.monotonic(), 0))
+
+    def _collect(self) -> None:
+        """Line up the mentions whose summary is written, has failed or is overdue, to be announced now."""
+        waiting = [(key, entry) for key, entry in self.record.entries.items() if entry.state == "summarising"]
+        if not waiting:
+            return
+        runner = make_runner()
+        for message_id, entry in waiting:
+            target = summaries.home(message_id)
+            if entry.pid and runner.running(entry.pid, target):
+                if self.at_now - entry.started_at < summaries.LIMIT_S:
+                    continue
+                runner.stop(entry.pid, target)
+                summary, reply, why = "", "", f"it took longer than {summaries.LIMIT_S // 60} minutes"
+            else:
+                summary, reply, why = summaries.collect(message_id)
+            if why:
+                self.notes.append(f"No summary for {message_id} ({why})")
+            self.found.append(
+                Found(
+                    message_id=message_id,
+                    at=entry.at,
+                    chat_id=entry.chat_id,
+                    group=entry.group,
+                    sender=entry.sender,
+                    in_thread=entry.in_thread,
+                    snippet=summaries.snippet(message_id),
+                    position=entry.position,
+                    summary=summary,
+                    reply=reply,
+                )
+            )
+        self.found.sort(key=lambda found: found.at)
+
     def _announce(self) -> None:
         send = load_tool("lark-send")
 
@@ -249,6 +349,9 @@ class _Check:
         def done(batch: list[Alert]) -> None:
             for alert in batch:
                 if isinstance(alert, Found):
+                    before = self.record.entries.get(alert.message_id)
+                    if before is not None and before.state == "summarising":
+                        shutil.rmtree(summaries.home(alert.message_id).path, ignore_errors=True)
                     self.record.entries[alert.message_id] = _entry(alert, "announced", self.at_now)
                     self.found.remove(alert)
                 else:
@@ -260,25 +363,39 @@ class _Check:
 
         send_module = load_tool_module("lark-send")
         batching = importlib.import_module(f"{send_module.__package__}.batching")
-        self.posted = batching.announce(
-            [*self.found, *self.unreadable], send_module.TEXT_CAP, post, done, alerts.heading
-        )
+        pending = [*self.found, *self.unreadable]
+        if self.params.card and len(pending) <= batching.SINGLE_MAX:
+            # A few alerts go out one by one, and one by one they can be cards; a combined one stays text.
+            for alert in pending:
+                if isinstance(alert, Found):
+                    send.run(send.input(env_file=self.params.env_file, **alert.card()), self.ctx)
+                else:
+                    post(alert.title(), alert.text())
+                done([alert])
+                self.posted += 1
+            return
+        self.posted = batching.announce(pending, send_module.TEXT_CAP, post, done, alerts.heading)
 
     def _inbox(self, why_not: str) -> Inbox:
         entries = self.record.entries
         timed = [
             (entry.at, _mention(message_id, entry, entry.state == "announced"))
             for message_id, entry in entries.items()
-            if entry.state in ("announced", "listed") and entry.at >= self.since
+            if entry.state in ("announced", "listed", "summarising") and entry.at >= self.since
         ]
+        ready = {found.message_id for found in self.found}
+        timed = [(at, mention) for at, mention in timed if mention.message_id not in ready]
         timed += [(found.at, _mention(found.message_id, found, False)) for found in self.found]
+        summarising = sum(
+            1 for key, entry in entries.items() if entry.state == "summarising" and key not in ready
+        )
         mentions = [mention for _, mention in sorted(timed, key=lambda pair: pair[0], reverse=True)]
         told_unreadable = sum(1 for entry in entries.values() if entry.state == "unreadable")
         return Inbox(
             known=len(mentions) + told_unreadable + len(self.unreadable),
             new=self.new,
             announced=self.announced,
-            not_announced=len(self.found) + len(self.unreadable),
+            not_announced=len(self.found) + len(self.unreadable) + summarising,
             already_there=sum(1 for entry in entries.values() if entry.state == "before"),
             posted=self.posted,
             why_not=why_not,
@@ -350,11 +467,11 @@ TOOL = Tool(
         "List the messages that mention the owner in the Lark groups they are in: who, in which group and "
         "when, with a link that opens the group and no message text. Reads Lark as the signed-in owner. "
         "With --notify, which belongs to the scheduled job, it also posts a mention alert to the default "
-        "chat for each mention not yet announced."
+        "chat for each mention not yet announced; --summary adds two or three lines on what is being asked."
     ),
     input=Input,
     run=run,
     render=render,
     examples=("shed lark-inbox", "shed lark-inbox --limit 10 --json", "shed lark-inbox --notify"),
-    version="0.1.0",
+    version="0.2.0",
 )
