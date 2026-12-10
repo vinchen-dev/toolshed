@@ -14,6 +14,7 @@ module = load_tool_module("lark-requests")
 fakes = importlib.import_module(f"{module.__package__}.fakes")
 TOOL = load_tool("lark-requests")
 failed = fakes.failed
+real_served_groups = module.served_groups  # the `world` fixture swaps it for fakes.GROUPS
 
 READ_ONLY = [
     "bdo-incidents",
@@ -59,6 +60,26 @@ def test_the_check_names_the_read_only_tools_a_session_cannot_see(world: Any) ->
         "A session started from here answered, but it cannot see 2 of the shed's 15 read-only tools: "
         "bdo-incidents, graph-query"
     )
+
+
+def test_a_session_is_given_only_the_switched_on_features_and_the_check_expects_only_their_tools(
+    world: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "features.toml").write_text('on = ["lark"]\n', encoding="utf-8")  # sls is on as lark needs it
+    monkeypatch.setenv("SHED_FEATURES_FILE", str(tmp_path / "features.toml"))
+    monkeypatch.setattr(module, "served_groups", real_served_groups)
+    sls = ["deployed-version", "error-trace", "proposal-logs", "sls-logs"]
+    world.runner.answers = "\n".join(f"mcp__shed__{name}" for name in sls)
+    result, text = world.run(check=True)
+    assert (result.check.tools, result.check.missing) == (4, [])
+    assert (
+        text.splitlines()[0]
+        == "A session started from here answered, and it sees all 4 of the shed's read-only tools"
+    )
+    [started] = world.runner.started
+    assert started.flag("--allowedTools") == [f"mcp__shed__{name}" for name in sls]
+    served = json.loads(Path(started.flag("--mcp-config")[0]).read_text())["mcpServers"]["shed"]
+    assert [served["args"][at + 1] for at, arg in enumerate(served["args"]) if arg == "--group"] == ["sls"]
 
 
 def test_the_check_fails_when_no_session_can_start_or_none_answers_in_time(world: Any) -> None:

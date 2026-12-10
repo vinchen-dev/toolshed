@@ -16,6 +16,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from shed import Tool, ToolContext, ToolError, UsageError
+from shed.features import choice
 from shed.registry import list_groups, load_tool_module
 
 from . import chat as chats
@@ -107,8 +108,10 @@ def make_runner() -> Any:
 
 
 def served_groups() -> dict[str, list[str]]:
-    """The tool groups on this machine, as a seam for tests."""
-    return list_groups()
+    """The switched-on tool groups on this machine, as a seam for tests. An off group's tools are hidden by
+    the shed's MCP server, so a session is never told it may use them."""
+    on = set(choice().on())
+    return {group: tools for group, tools in list_groups().items() if group in on}
 
 
 def project_folder(ctx: ToolContext) -> Path:
