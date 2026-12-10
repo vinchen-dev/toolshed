@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from shed import Tool, ToolContext
 from shed.registry import load_tool_module
 
-VAULT_HELP = load_tool_module("vault-recall").VAULT_HELP  # one wording of the vault rule for all ten
+VAULT_HELP = load_tool_module("vault-recall").VAULT_HELP  # one wording of the vault rule for every vault tool
 
 
 class Input(BaseModel):

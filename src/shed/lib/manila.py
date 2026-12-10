@@ -1,4 +1,4 @@
-"""Manila wall-clock helpers shared by the SLS-backed tools."""
+"""Manila wall-clock helpers shared by the host and the tools."""
 
 from __future__ import annotations
 

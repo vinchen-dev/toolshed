@@ -1,4 +1,4 @@
-"""Copied by ``shed new <name>``. Keep ``name`` equal to the folder name."""
+"""Copied by ``shed new <feature>/<name>``. Keep ``name`` equal to the folder name."""
 
 from __future__ import annotations
 
