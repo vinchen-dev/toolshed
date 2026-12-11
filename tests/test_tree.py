@@ -32,6 +32,7 @@ LARK = [
     "app-access",
     "approval",
     "attachments",
+    "attendance",
     "bitable",
     "doc",
     "files",

@@ -14,6 +14,7 @@ from shed.registry import load_tool, load_tool_module
 
 module = load_tool_module("lark-send")
 login = load_tool_module("lark-login")
+sessions = importlib.import_module(f"{login.__package__}.session")
 lark = importlib.import_module(f"{load_tool_module('lark-approval').__package__}.lark_client")
 TOOL = load_tool("lark-send")
 
@@ -32,6 +33,8 @@ class FakeBot:
         self.posts: list[tuple[str, dict[str, Any]]] = []
         self.patched: list[tuple[str, dict[str, Any]]] = []
         self.answer: Any = {"code": 0, "data": {"message_id": "om_sent"}}
+        self.buzz_answer: Any = {"code": 0, "msg": "success", "data": {"invalid_user_id_list": []}}
+        """What Lark answers a buzz with, or the exception it raises."""
         self.built: list[tuple[str, str]] = []
 
     def make_client(self, app_id: str, app_secret: str) -> FakeBot:
@@ -46,9 +49,10 @@ class FakeBot:
 
     def patch(self, path: str, json: dict[str, Any] | None = None) -> Any:
         self.patched.append((path, json or {}))
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return {"code": 0, "msg": "success"}
+        answer = self.buzz_answer if "/urgent_app" in path else self.answer
+        if isinstance(answer, Exception):
+            raise answer
+        return answer if "/urgent_app" in path else {"code": 0, "msg": "success"}
 
     def close(self) -> None:
         pass
@@ -59,6 +63,7 @@ def bot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeBot:
     """A send list file to fill, the personal bot's env file, and another app in the process environment."""
     fake = FakeBot()
     monkeypatch.setenv("SHED_LARK_SETTINGS", str(tmp_path / "lark.toml"))
+    monkeypatch.setenv("SHED_LARK_SESSION", str(tmp_path / "lark-session.json"))
     env_file = tmp_path / "lark-personal.env"
     env_file.write_text("LARK_APP_ID=cli_app\nLARK_APP_SECRET=APP-SECRET\n")
     monkeypatch.setattr(login, "ENV_FILE", env_file)
@@ -160,14 +165,26 @@ def posted(bot: FakeBot) -> tuple[str, str, dict[str, Any]]:
     return body["receive_id"], body["msg_type"], json.loads(body["content"])
 
 
-def test_a_message_goes_to_the_default_chat_as_one_plain_text_element(bot: FakeBot, tmp_path: Path) -> None:
+def body_of(bot: FakeBot) -> str:
+    """The text of the one card the personal bot was asked to post."""
+    return str(posted(bot)[2]["body"]["elements"][0]["content"])
+
+
+def test_a_message_goes_to_the_default_chat_as_a_card_with_the_text_as_its_body(
+    bot: FakeBot, tmp_path: Path
+) -> None:
     configure(tmp_path)
     result, text, logs = send(text="hello")
     assert posted(bot) == (
         "oc_private",
-        "post",
-        {"en_us": {"title": "", "content": [[{"tag": "text", "text": "hello", "un_escape": True}]]}},
+        "interactive",
+        {
+            "schema": "2.0",
+            "config": {"update_multi": True},
+            "body": {"elements": [{"tag": "markdown", "content": "hello"}]},
+        },
     )
+    assert result.card
     assert (result.sent, result.to, result.chat_id, result.message_id) == (
         True,
         "Owner and bot",
@@ -187,30 +204,42 @@ def test_a_named_chat_on_the_send_list_is_found_whatever_the_letter_case(
     assert result.to == "Team Alpha"
 
 
-def test_mention_markup_is_sent_as_plain_characters(bot: FakeBot, tmp_path: Path) -> None:
+def test_mention_markup_cannot_tag_anyone(bot: FakeBot, tmp_path: Path) -> None:
     configure(tmp_path)
     send(text=MENTION)
-    elements = [element for paragraph in posted(bot)[2]["en_us"]["content"] for element in paragraph]
-    escaped = 'ping &lt;at user_id="all"&gt;&lt;/at&gt; and &lt;at user_id="ou_1"&gt;Tom&lt;/at&gt;'
-    assert elements == [{"tag": "text", "text": escaped, "un_escape": True}]
+    assert body_of(bot) == (
+        'ping &#60;at user&#95;id="all"&#62;&#60;/at&#62; and '
+        '&#60;at user&#95;id="ou&#95;1"&#62;Tom&#60;/at&#62;'
+    )
     assert "<at" not in bot.posts[0][1]["content"]
+
+
+def test_an_address_in_the_text_becomes_a_link_and_nothing_else_does(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    alone = "https://project.example.test/space/story/detail/6123?tab=(1)"
+    inline = "https://docs.example.test/a/very/long/path/to/a/page/about/it"
+    send(text=f"Fix the totals\n{alone}\nSee {inline}. [x](y)")
+    assert body_of(bot) == (
+        "Fix the totals\n"
+        "[Open link](https://project.example.test/space/story/detail/6123?tab=%281%29)\n"
+        "See [docs.example.test/a/very/long/path/to/a/pag…]"
+        "(https://docs.example.test/a/very/long/path/to/a/page/about/it). &#91;x&#93;(y)"
+    )
 
 
 def test_a_title_is_sent_and_a_long_one_is_cut(bot: FakeBot, tmp_path: Path) -> None:
     configure(tmp_path)
     send(text="body", title="  Build failed  ")
-    assert posted(bot)[2]["en_us"]["title"] == "Build failed"
+    assert posted(bot)[2]["header"]["title"] == {"tag": "plain_text", "content": "Build failed"}
     bot.posts.clear()
     send(text="body", title="t" * 130)
-    assert posted(bot)[2]["en_us"]["title"] == "t" * 100
+    assert posted(bot)[2]["header"]["title"]["content"] == "t" * 100
 
 
 def test_a_cut_text_is_sent_with_its_cut_line(bot: FakeBot, tmp_path: Path) -> None:
     configure(tmp_path)
     result, text, _ = send(text="y" * 4001)
-    assert posted(bot)[2]["en_us"]["content"] == [
-        [{"tag": "text", "text": "y" * 4000 + "\n[cut: 1 more characters]", "un_escape": True}]
-    ]
+    assert body_of(bot) == "y" * 4000 + "\n&#91;cut: 1 more characters&#93;"
     assert (result.sent, result.cut) == (True, 1)
     assert text == "Sent to Owner and bot: 4000 characters. 1 more were cut.\n"
 
@@ -269,10 +298,8 @@ def test_no_secret_reaches_the_result_the_text_the_log_or_an_error(bot: FakeBot,
 def test_mention_markup_in_a_title_stays_plain_characters_too(bot: FakeBot, tmp_path: Path) -> None:
     configure(tmp_path)
     send(text="body", title=MENTION)
-    assert posted(bot)[2]["en_us"] == {
-        "title": MENTION,
-        "content": [[{"tag": "text", "text": "body", "un_escape": True}]],
-    }
+    assert posted(bot)[2]["header"]["title"] == {"tag": "plain_text", "content": MENTION}
+    assert body_of(bot) == "body"
 
 
 def test_a_dry_run_shows_the_title_that_would_be_sent(bot: FakeBot, tmp_path: Path) -> None:
@@ -285,17 +312,12 @@ def test_a_dry_run_shows_the_title_that_would_be_sent(bot: FakeBot, tmp_path: Pa
     assert bot.posts == []
 
 
-def test_angle_brackets_and_ampersands_reach_lark_escaped_and_come_back_as_typed(
+def test_angle_brackets_and_ampersands_go_by_number_so_they_show_as_typed(
     bot: FakeBot, tmp_path: Path
 ) -> None:
     configure(tmp_path)
     result, text, _ = send(text="if a < b && c > d: <b>done</b>")
-    element = posted(bot)[2]["en_us"]["content"][0][0]
-    assert element == {
-        "tag": "text",
-        "text": "if a &lt; b &amp;&amp; c &gt; d: &lt;b&gt;done&lt;/b&gt;",
-        "un_escape": True,
-    }
+    assert body_of(bot) == "if a &#60; b &#38;&#38; c &#62; d: &#60;b&#62;done&#60;/b&#62;"
     assert (result.text, result.characters) == ("if a < b && c > d: <b>done</b>", 30)
     assert text == "Sent to Owner and bot: 30 characters.\n"
 
@@ -357,15 +379,19 @@ def test_a_card_has_the_title_as_its_header_the_text_as_its_body_and_its_parts_i
     assert (result.sent, result.card, text) == (True, True, "Sent to Owner and bot: 31 characters.\n")
 
 
-def test_in_a_card_only_double_asterisks_are_markup(bot: FakeBot, tmp_path: Path) -> None:
+def test_in_a_card_only_double_asterisks_and_addresses_are_markup(bot: FakeBot, tmp_path: Path) -> None:
     configure(tmp_path)
     tricky = "<at id=all></at> see [this](http://evil.example) and **the key part**, `code` ~x~ and a * star"
-    harmless = "(at id=all)(/at) see (this)(http://evil.example) and **the key part**, 'code' -x- and a  star"
+    # A typed link is shown as typed: only its address is a link, and it reads as the address itself.
+    harmless = (
+        "&#60;at id=all&#62;&#60;/at&#62; see &#91;this&#93;([evil.example](http://evil.example)) and "
+        "**the key part**, &#96;code&#96; &#126;x&#126; and a &#42; star"
+    )
     send(text=tricky, card=True, part=[f"text: {tricky}"])
     assert "header" not in card_of(bot)
     assert parts_of(bot) == [{"tag": "markdown", "content": harmless}] * 2
     send(text="an **unfinished bold and a back\\slash", card=True)
-    assert parts_of(bot)[0]["content"] == "an unfinished bold and a back/slash"
+    assert parts_of(bot)[0]["content"] == "an &#42;&#42;unfinished bold and a back&#92;slash"
 
 
 def test_a_plain_part_and_a_note_are_sent_as_typed_and_long_ones_are_cut(
@@ -418,7 +444,6 @@ def test_parts_need_a_card_a_known_kind_and_a_button_with_words_and_an_https_lin
     bot: FakeBot, tmp_path: Path
 ) -> None:
     configure(tmp_path)
-    assert refused(text="body", part=["plain: x"]) == "--part belongs to a card: add --card"
     for bad in ("shout: x", "plain:", "rule: extra", "text"):
         assert refused(text="body", card=True, part=[bad]) == f'{KINDS}, not "{bad}"'
     for bad in ("button: Open | http://example.com/x", f"button: {LINK}", f"button:  | {LINK}"):
@@ -453,7 +478,6 @@ def test_update_needs_a_card_and_a_message_id_and_says_when_lark_refuses(
     bot: FakeBot, tmp_path: Path
 ) -> None:
     configure(tmp_path)
-    assert refused(text="hello", update="om_x1") == "--update replaces a card: add --card"
     assert refused(text="hello", card=True, update="oc_private") == (
         "--update takes the id of a message the personal bot sent (om_…), not 'oc_private'"
     )
@@ -538,3 +562,132 @@ def test_a_table_needs_columns_rows_that_fit_them_and_a_card_holds_five(bot: Fak
     assert bot.posts == []
     send(text="body", card=True, part=[one] * 5)
     assert [part["tag"] for part in parts_of(bot)] == ["markdown"] + ["table"] * 5
+
+
+BUZZ = "/im/v1/messages/om_sent/urgent_app?user_id_type=open_id"
+NO_BUZZ_SCOPE = (
+    "PATCH /im/v1/messages/om_sent/urgent_app failed: code=99991672 msg=Access denied. "
+    "One of the following scopes is required: [im:message.urgent, im:message.urgent:app_send]"
+)
+
+
+def signed_in() -> None:
+    """The owner's saved sign-in, which is how the personal bot knows whom to buzz."""
+    sessions.save(
+        sessions.Session(
+            access_token="ACCESS-SECRET",
+            access_expires_at=4_000_000_000,
+            open_id="ou_owner",
+            name="Owner",
+            saved_at=1_764_000_000,
+        )
+    )
+
+
+def test_buzz_buzzes_the_owner_and_nobody_else_on_the_message_just_sent(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    signed_in()
+    result, text, logs = send(text="Clock out", buzz=True)
+    assert len(bot.posts) == 1
+    assert bot.patched == [(BUZZ, {"user_id_list": ["ou_owner"]})]
+    assert (result.sent, result.buzzed, result.note) == (True, True, "")
+    assert text == "Sent to Owner and bot: 9 characters. Buzzed you on it.\n"
+    assert logs == ["# sent to Owner and bot", "# buzzed the owner"]
+
+
+def test_without_buzz_nobody_is_buzzed(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    signed_in()
+    result, text, _ = send(text="hello")
+    assert (bot.patched, result.buzzed, result.note) == ([], False, "")
+    assert text == "Sent to Owner and bot: 5 characters.\n"
+
+
+def test_a_buzz_refused_for_a_missing_permission_leaves_the_message_sent_and_names_the_one_to_enable(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    signed_in()
+    bot.buzz_answer = lark.LarkError(NO_BUZZ_SCOPE)
+    result, text, logs = send(text="Clock out", buzz=True)
+    why = (
+        f"Lark refused the buzz ({NO_BUZZ_SCOPE}); "
+        "enable im:message.urgent on the personal bot and publish a version"
+    )
+    assert (result.sent, result.message_id, result.buzzed, result.note) == (True, "om_sent", False, why)
+    assert text == f"Sent to Owner and bot: 9 characters. Not buzzed: {why}\n"
+    assert logs == ["# sent to Owner and bot", f"# not buzzed: {why}"]
+
+
+@pytest.mark.parametrize(
+    ("answer", "why"),
+    [
+        (
+            lark.LarkError("PATCH urgent_app failed: code=230023 msg=too many unread buzzes"),
+            "Lark refused the buzz (PATCH urgent_app failed: code=230023 msg=too many unread buzzes)",
+        ),
+        (
+            httpx.ConnectError("no route to open.larksuite.com"),
+            "Cannot reach Lark to buzz (ConnectError); the message itself was sent",
+        ),
+        (
+            {"code": 0, "data": {"invalid_user_id_list": ["ou_owner"]}},
+            "Lark buzzed nobody: the owner is not in Owner and bot",
+        ),
+    ],
+)
+def test_a_buzz_that_did_not_happen_says_why_and_never_fails_the_send(
+    bot: FakeBot, tmp_path: Path, answer: Any, why: str
+) -> None:
+    configure(tmp_path)
+    signed_in()
+    bot.buzz_answer = answer
+    result, _, _ = send(text="Clock out", buzz=True)
+    assert (result.sent, result.buzzed, result.note) == (True, False, why)
+
+
+def test_without_a_readable_sign_in_there_is_nobody_to_buzz(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    result, _, _ = send(text="Clock out", buzz=True)
+    assert (result.sent, result.buzzed, result.note) == (
+        True,
+        False,
+        "No Lark sign-in is saved, so the bot does not know whom to buzz; run `shed lark-login`",
+    )
+    (tmp_path / "lark-session.json").write_text("not a sign-in")
+    result, _, _ = send(text="Clock out", buzz=True)
+    assert (result.sent, result.buzzed) == (True, False)
+    assert result.note.startswith("Cannot read the Lark sign-in in ")
+    assert bot.patched == []
+
+
+def test_a_message_lark_gave_no_id_for_is_not_buzzed(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    signed_in()
+    bot.answer = {"code": 0, "data": {}}
+    result, _, _ = send(text="Clock out", buzz=True)
+    assert (result.sent, result.buzzed, result.note) == (
+        True,
+        False,
+        "Lark gave the message no id, so it could not be buzzed",
+    )
+    assert bot.patched == []
+
+
+def test_buzz_with_update_buzzes_the_card_that_was_replaced(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    signed_in()
+    result, text, _ = send(text="Done", update="om_earlier", buzz=True)
+    assert [path for path, _ in bot.patched] == [
+        "/im/v1/messages/om_earlier",
+        "/im/v1/messages/om_earlier/urgent_app?user_id_type=open_id",
+    ]
+    assert (result.updated, result.buzzed) == (True, True)
+    assert text == "Replaced the card in Owner and bot: 4 characters. Buzzed you on it.\n"
+
+
+def test_a_dry_run_buzzes_nobody(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    signed_in()
+    result, _, _ = send(text="Clock out", buzz=True, dry_run=True)
+    assert (bot.posts, bot.patched, result.buzzed, result.note) == ([], [], False, "")

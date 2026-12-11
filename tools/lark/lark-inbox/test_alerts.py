@@ -151,9 +151,8 @@ def test_mention_markup_inside_a_snippet_reaches_the_personal_bot_escaped(world:
     begun(world)
     world.lark.add(mention("om_1", '@_user_1 <at user_id="all"></at> hi', at=NOW + 30))
     world.run(notify=True)
-    element = json.loads(world.bot.posts[0]["content"])["en_us"]["content"][0][0]
-    assert '&lt;at user_id="all"&gt;&lt;/at&gt; hi' in element["text"]
-    assert element["un_escape"] is True
+    sent = world.bot.posts[0]["content"]
+    assert '&#60;at user&#95;id=\\"all\\"&#62;&#60;/at&#62; hi' in sent and "<at" not in sent
 
 
 def test_a_snippet_is_cut_where_it_starts_to_mention_credentials(world: Any) -> None:
@@ -360,3 +359,70 @@ def test_at_most_three_messages_are_posted_in_one_run(world: Any) -> None:
     world.now += MINUTE
     result, _ = world.run(notify=True)
     assert (len(world.bot.posts), result.announced, result.not_announced) == (6, 3, 0)
+
+
+NO_BUZZ = (
+    "PATCH /im/v1/messages/om_sent_1/urgent_app failed: code=99991672 msg=Access denied. "
+    "One of the following scopes is required: [im:message.urgent, im:message.urgent:app_send]"
+)
+
+
+def test_with_buzz_each_mention_alert_buzzes_the_owner_on_it(world: Any) -> None:
+    begun(world)
+    world.lark.add(
+        mention("om_a", "@_user_1 first", at=NOW + 10), mention("om_b", "@_user_1 second", at=NOW + 40)
+    )
+    result, _ = world.run(notify=True, buzz=True)
+    assert world.bot.buzzes == [("om_sent_1", ["ou_owner"]), ("om_sent_2", ["ou_owner"])]
+    assert (result.announced, result.posted, result.notes) == (2, 2, [])
+
+
+def test_a_card_alert_is_buzzed_too(world: Any) -> None:
+    begun(world)
+    world.lark.add(mention("om_a", at=NOW + 10))
+    world.run(notify=True, card=True, buzz=True)
+    assert json.loads(world.bot.posts[0]["content"])["schema"] == "2.0"
+    assert world.bot.buzzes == [("om_sent_1", ["ou_owner"])]
+
+
+def test_a_combined_alert_is_buzzed_once(world: Any) -> None:
+    begun(world)
+    world.lark.add(*(mention(f"om_{n}", f"@_user_1 number {n}", at=NOW + n) for n in range(1, 5)))
+    world.run(notify=True, card=True, buzz=True)
+    assert [title for _, title, _ in world.bot.sent()] == ["4 new mentions"]
+    assert world.bot.buzzes == [("om_sent_1", ["ou_owner"])]
+
+
+def test_a_mention_that_could_not_be_read_is_buzzed_like_any_other(world: Any) -> None:
+    begun(world)
+    world.lark.messages["om_x"] = refusal(230050, "The message is invisible to the operator.")
+    world.run(notify=True, buzz=True)
+    world.now += MINUTE
+    world.run(notify=True, buzz=True)
+    assert [title for _, title, _ in world.bot.sent()] == [
+        "You were mentioned in a message that could not be read"
+    ]
+    assert world.bot.buzzes == [("om_sent_1", ["ou_owner"])]
+
+
+def test_without_buzz_nobody_is_buzzed(world: Any) -> None:
+    begun(world)
+    world.lark.add(mention("om_a", at=NOW + 10))
+    world.run(notify=True, card=True)
+    assert (len(world.bot.posts), world.bot.buzzes) == (1, [])
+
+
+def test_a_refused_buzz_leaves_the_alerts_announced_and_says_once_what_to_enable(world: Any) -> None:
+    begun(world)
+    world.bot.no_buzzing = fakes.lark.LarkError(NO_BUZZ)
+    world.lark.add(mention("om_a", at=NOW + 10), mention("om_b", at=NOW + 40))
+    result, text = world.run(notify=True, buzz=True)
+    why = (
+        f"A mention alert was posted without a buzz: Lark refused the buzz ({NO_BUZZ}); "
+        "enable im:message.urgent on the personal bot and publish a version"
+    )
+    assert (result.announced, result.posted, result.notes) == (2, 2, [why])
+    assert text.splitlines()[-1] == f"note: {why}"
+    world.now += MINUTE
+    result, _ = world.run(notify=True, buzz=True)
+    assert (len(world.bot.posts), result.announced, result.notes) == (2, 0, [])

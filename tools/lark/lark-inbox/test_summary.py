@@ -249,12 +249,13 @@ def test_a_card_without_a_summary_is_who_when_and_more_of_the_message(world: Any
     assert [part["tag"] for part in card["parts"]] == ["markdown", "div", "hr", "button"]
 
 
-def test_more_than_three_mentions_are_still_one_plain_combined_message_when_cards_are_on(world: Any) -> None:
+def test_more_than_three_mentions_are_still_one_combined_message_when_cards_are_on(world: Any) -> None:
     begun(world)
     world.lark.add(*(mention(f"om_{n}", at=NOW + 10 * n) for n in range(1, 5)))
     world.run(notify=True, card=True, summary=True)
-    assert cards(world) == []
-    assert [title for _, title, _ in world.bot.sent()] == ["4 new mentions"]
+    [combined] = cards(world)
+    assert (combined["title"], len(combined["parts"])) == ("4 new mentions", 1)
+    assert world.runner.started == []
 
 
 REPLIED = (

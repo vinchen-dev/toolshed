@@ -65,6 +65,11 @@ class Input(BaseModel):
         description="With --notify: post each mention alert as a card, with the summary or the message as "
         "its body, the message set apart under a summary, and a button that opens the group at the message",
     )
+    buzz: bool = Field(
+        False,
+        description="With --notify: also buzz the owner on each mention alert, which Lark keeps on their "
+        "screen until they open it",
+    )
     limit: int = Field(50, ge=1, le=500, description="How many mentions to list, newest first")
     env_file: str | None = Field(
         None,
@@ -418,9 +423,17 @@ class _Check:
 
     def _announce(self) -> None:
         send = load_tool("lark-send")
+        unbuzzed: list[str] = []
+
+        def sent(result: Any) -> None:
+            """Note, once per reason, an alert that was posted but not buzzed."""
+            if self.params.buzz and not result.buzzed and result.note not in unbuzzed:
+                unbuzzed.append(result.note)
+                self.notes.append(f"A mention alert was posted without a buzz: {result.note}")
 
         def post(title: str, text: str) -> None:
-            send.run(send.input(text=text, title=title, env_file=self.params.env_file), self.ctx)
+            asked = send.input(text=text, title=title, env_file=self.params.env_file, buzz=self.params.buzz)
+            sent(send.run(asked, self.ctx))
 
         def done(batch: list[Alert]) -> None:
             for alert in batch:
@@ -444,7 +457,8 @@ class _Check:
             # A few alerts go out one by one, and one by one they can be cards; a combined one stays text.
             for alert in pending:
                 if isinstance(alert, Found):
-                    send.run(send.input(env_file=self.params.env_file, **alert.card()), self.ctx)
+                    asked = send.input(env_file=self.params.env_file, buzz=self.params.buzz, **alert.card())
+                    sent(send.run(asked, self.ctx))
                 else:
                     post(alert.title(), alert.text())
                 done([alert])
@@ -543,11 +557,12 @@ TOOL = Tool(
         "List the messages that mention the owner in the Lark groups they are in: who, in which group and "
         "when, with a link that opens the group and no message text. Reads Lark as the signed-in owner. "
         "With --notify, which belongs to the scheduled job, it also posts a mention alert to the default "
-        "chat for each mention not yet announced; --summary adds two or three lines on what is being asked."
+        "chat for each mention not yet announced; --summary adds two or three lines on what is being asked, "
+        "and --buzz buzzes the owner on each alert."
     ),
     input=Input,
     run=run,
     render=render,
     examples=("shed lark-inbox", "shed lark-inbox --limit 10 --json", "shed lark-inbox --notify"),
-    version="0.4.0",
+    version="0.5.0",
 )

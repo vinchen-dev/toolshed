@@ -1,13 +1,12 @@
 """Post a message to a chat on the send list, as the personal bot.
 
 The send list in ~/.config/shed/lark.toml names the only chats that may be posted to; with nothing on it,
-nothing is sent. A destination is given by its name on the list and never by a chat id. The message is
-rich text with one text element whose text is escaped, so it shows as typed and cannot tag anyone.
+nothing is sent. A destination is given by its name on the list and never by a chat id. Every message is
+a card: its text shows as typed, with bold and links the only markup, so it cannot tag anyone.
 """
 
 from __future__ import annotations
 
-import html
 import importlib
 import json
 import re
@@ -48,12 +47,20 @@ TABLE_KINDS = {"text": "text", "link": "markdown", "tag": "options"}
 TAG_COLORS = ("blue", "green", "orange", "red")
 _WIDTH_RE = re.compile(r"auto|(?:100|[1-9]\d?)%|(?:[89]\d|[1-5]\d\d|600)px")
 _HTTPS_RE = re.compile(r"https://[^\s<>\"'\[\]]+")
-# In a card's body Lark reads tags, links and code marks; each is swapped for a look-alike that it does not.
-_HARMLESS = str.maketrans({"<": "(", ">": ")", "[": "(", "]": ")", "`": "'", "~": "-", "\\": "/"})
+# In a card Lark reads tags, links and code marks; sent by its number, each shows as the character typed.
 _BY_NUMBER = {ord(mark): f"&#{ord(mark)};" for mark in "&<>[]*_`~\\#|"}
 SEND_PATH = "/im/v1/messages?receive_id_type=chat_id"
+BUZZ_PATH = "/im/v1/messages/{message_id}/urgent_app?user_id_type=open_id"
 _MESSAGE_ID_RE = re.compile(r"om_[A-Za-z0-9_]+")
+_URL_RE = re.compile(r"https?://[^\s<>\"'\[\]]+")
+_HELD_RE = re.compile(r"\x00(\d+)\x00")
+LINK_WORDS = "Open link"
+"""What a link reads when its address stands alone on a line."""
+LINK_CAP = 44
 SEND_PERMISSION = "im:message:send_as_bot"
+BUZZ_PERMISSION = "im:message.urgent"
+"""Lark also names im:message.urgent:app_send, an older permission that can no longer be added."""
+ENABLE = "on the personal bot and publish a version"
 PAGE = 'the dashboard\'s "Lark messages" page'
 
 
@@ -65,20 +72,26 @@ class Input(BaseModel):
     )
     card: bool = Field(
         False,
-        description="Send a card instead of a plain message: the title is its header and the text its body, "
-        "where **double asterisks** make bold and nothing else is markup",
+        description="No longer needed: every message is a card, with the title as its header and the text "
+        "as its body, shown as typed, where **double asterisks** make bold and an address becomes a link. "
+        "Kept so that callers which pass it keep working",
     )
     part: list[str] = Field(
         default_factory=list,
-        description="With --card: what follows the body, in the order given. Each is `text: …` (bold marks "
+        description="What follows the body, in the order given. Each is `text: …` (bold marks "
         "work), `plain: …` (shown exactly as typed), `quote: …` (a quoted passage, as typed), `block: …` "
         "(a code block), `note: …` (small and grey), `rule` (a dividing line), `button: words | https://…` "
         "or `table: {…}` (a table given as JSON; a wrong one is refused with the form it takes)",
     )
     update: str | None = Field(
         None,
-        description="With --card: the id of a card the personal bot sent earlier. That card is replaced in "
-        "place and no new message is posted",
+        description="The id of a card the personal bot sent earlier. That card is replaced in place and no "
+        "new message is posted",
+    )
+    buzz: bool = Field(
+        False,
+        description="Also buzz the owner on the message: Lark keeps a buzz on their screen until they open "
+        "it. Only the owner is buzzed, never anyone else. For something that cannot wait",
     )
     dry_run: bool = Field(False, description="Show what would be sent and where, without sending")
     env_file: str | None = Field(
@@ -99,6 +112,9 @@ class SendResult(BaseModel):
     card: bool = False
     updated: bool = False
     """True when an earlier card was replaced in place instead of a new message being posted."""
+    buzzed: bool = False
+    note: str = ""
+    """Why the owner was not buzzed although a buzz was asked for; the message itself was sent."""
     title: str = ""
     text: str
 
@@ -155,13 +171,43 @@ def _cut(text: str, cap: int) -> str:
     return text if len(text) <= cap else text[: cap - 1] + "…"
 
 
-def bold_only(text: str) -> str:
-    """The text as a card's body, where `**pairs**` make bold and nothing else is markup."""
-    parts = [part.replace("*", "") for part in text.translate(_HARMLESS).split("**")]
-    if len(parts) % 2 == 0:  # a mark without its pair makes nothing bold
-        return "".join(parts)
-    marked = (f"**{part.strip()}**" if at % 2 and part.strip() else part for at, part in enumerate(parts))
+def _link(url: str, alone: bool) -> str:
+    """One address as a link: named by what it is when it stands alone on a line, else by its start."""
+    words = LINK_WORDS if alone else _cut(url.split("://", 1)[1], LINK_CAP).translate(_BY_NUMBER)
+    return f"[{words}]({url.replace('(', '%28').replace(')', '%29')})"
+
+
+def _typed(text: str) -> str:
+    """The text with only its `**pairs**` left as markup; a mark without its pair makes nothing bold."""
+    pieces = text.split("**")
+    if len(pieces) % 2 == 0:
+        return text.translate(_BY_NUMBER)
+    marked = (
+        f"**{piece.strip().translate(_BY_NUMBER)}**"
+        if at % 2 and piece.strip()
+        else piece.translate(_BY_NUMBER)
+        for at, piece in enumerate(pieces)
+    )
     return "".join(marked)
+
+
+def shown(text: str) -> str:
+    """The text as a card's body: it shows as typed, `**pairs**` make bold and an address becomes a link."""
+    text = text.replace("\x00", "")
+    links: list[str] = []
+
+    def held(found: re.Match[str]) -> str:
+        url = found[0].rstrip(".,;:!?")
+        while url.endswith(")") and url.count(")") > url.count("("):
+            url = url[:-1]
+        end = found.start() + len(url)
+        before = text[text.rfind("\n", 0, found.start()) + 1 : found.start()]
+        after = text[end:].split("\n", 1)[0]
+        links.append(_link(url, not before.strip() and not after.strip()))
+        return f"\x00{len(links) - 1}\x00{found[0][len(url) :]}"
+
+    # An address is set aside while the rest is made harmless, so nothing in it is read as markup.
+    return _HELD_RE.sub(lambda found: links[int(found[1])], _typed(_URL_RE.sub(held, text)))
 
 
 def _column(at: int, spec: Any) -> tuple[dict[str, Any], str, str]:
@@ -224,7 +270,7 @@ def _part(spec: str) -> dict[str, Any]:
     if kind == "rule" and not content:
         return {"tag": "hr"}
     if kind == "text" and content:
-        return {"tag": "markdown", "content": bold_only(content)}
+        return {"tag": "markdown", "content": shown(content)}
     if kind == "plain" and content:
         return {"tag": "div", "text": {"tag": "plain_text", "content": _cut(content, PLAIN_CAP)}}
     if kind == "quote" and content:
@@ -255,24 +301,12 @@ def card(parts: list[str], title: str, text: str) -> str:
     if sum(spec.partition(":")[0].strip() == "table" for spec in parts) > TABLE_CAP:
         raise ToolError(f"A card holds at most {TABLE_CAP} tables")
     head = {"header": {"template": "blue", "title": {"tag": "plain_text", "content": title}}} if title else {}
-    elements = [{"tag": "markdown", "content": bold_only(text)}, *(_part(spec) for spec in parts)]
+    elements = [{"tag": "markdown", "content": shown(text)}, *(_part(spec) for spec in parts)]
     whole = {"schema": "2.0", "config": {"update_multi": True}, **head, "body": {"elements": elements}}
     return json.dumps(whole, ensure_ascii=False)
 
 
-def rich_text(title: str, text: str) -> str:
-    """One rich-text message of a single text element."""
-    # Lark turns `<at ...>` inside a text element into a real mention (seen live, 2026-12-01).
-    # Escaped text with un_escape is stored and shown as the characters typed, and tags nobody.
-    element = {"tag": "text", "text": html.escape(text, quote=False), "un_escape": True}
-    return json.dumps({"en_us": {"title": title, "content": [[element]]}}, ensure_ascii=False)
-
-
 def run(params: Input, ctx: ToolContext) -> SendResult:
-    if params.part and not params.card:
-        raise ToolError("--part belongs to a card: add --card")
-    if params.update and not params.card:
-        raise ToolError("--update replaces a card: add --card")
     if params.update and not _MESSAGE_ID_RE.fullmatch(params.update):
         raise ToolError(
             f"--update takes the id of a message the personal bot sent (om_…), not '{params.update}'"
@@ -280,8 +314,8 @@ def run(params: Input, ctx: ToolContext) -> SendResult:
     chat = destination(settings.send_list(settings.load()), params.to)
     text, characters, cut = prepared(params.text)
     title = (params.title or "").strip()[:TITLE_CAP]
-    # A card is built before anything is sent, so a part that is not understood stops the run here.
-    content = card(params.part, title, text) if params.card else rich_text(title, text)
+    # The card is built before anything is sent, so a part that is not understood stops the run here.
+    content = card(params.part, title, text)
     result = SendResult(
         sent=False,
         to=chat.name,
@@ -289,7 +323,7 @@ def run(params: Input, ctx: ToolContext) -> SendResult:
         characters=characters,
         cut=cut,
         dry_run=params.dry_run,
-        card=params.card,
+        card=True,
         title=title,
         text=text,
     )
@@ -301,10 +335,45 @@ def run(params: Input, ctx: ToolContext) -> SendResult:
         replace(creds, chat, params.update, content)
         result.message_id, result.updated = params.update, True
     else:
-        result.message_id = post(creds, chat, "interactive" if params.card else "post", content)
+        result.message_id = post(creds, chat, "interactive", content)
     result.sent = True
     ctx.log(f"# {'replaced a card in' if params.update else 'sent to'} {chat.name}")
+    if params.buzz:
+        result.note = buzz(creds, chat, result.message_id)
+        result.buzzed = not result.note
+        ctx.log("# buzzed the owner" if result.buzzed else f"# not buzzed: {result.note}")
     return result
+
+
+def buzz(creds: dict[str, str], chat: settings.SendChat, message_id: str | None) -> str:
+    """Buzz the owner, and only them, on a message the bot sent; '' when done, else why not.
+
+    The message is already sent, so a buzz that fails never fails the run.
+    """
+    import httpx
+
+    if not message_id:
+        return "Lark gave the message no id, so it could not be buzzed"
+    try:
+        saved = importlib.import_module(f"{login_module().__package__}.session").load()
+    except ToolError as exc:
+        return str(exc)
+    if saved is None:
+        return "No Lark sign-in is saved, so the bot does not know whom to buzz; run `shed lark-login`"
+    client = make_client(creds["LARK_APP_ID"], creds["LARK_APP_SECRET"])
+    try:
+        answer = client.patch(BUZZ_PATH.format(message_id=message_id), {"user_id_list": [saved.open_id]})
+    except client_module().LarkError as exc:
+        status, detail = load_tool_module("lark-app-access").classify(exc)
+        hint = f"; enable {BUZZ_PERMISSION} {ENABLE}"
+        return f"Lark refused the buzz ({detail}){hint if status == 'scope-missing' else ''}"
+    except httpx.HTTPError as exc:
+        return f"Cannot reach Lark to buzz ({type(exc).__name__}); the message itself was sent"
+    finally:
+        client.close()
+    data = answer.get("data") if isinstance(answer, dict) else None
+    left_out = data.get("invalid_user_id_list") if isinstance(data, dict) else None
+    return f"Lark buzzed nobody: the owner is not in {chat.name}" if left_out else ""
 
 
 def replace(creds: dict[str, str], chat: settings.SendChat, message_id: str, content: str) -> None:
@@ -335,7 +404,7 @@ def post(creds: dict[str, str], chat: settings.SendChat, kind: str, content: str
         answer = client.post(SEND_PATH, body)
     except client_module().LarkError as exc:
         status, detail = load_tool_module("lark-app-access").classify(exc)
-        hint = f"; enable {SEND_PERMISSION} on the personal bot and publish a version"
+        hint = f"; enable {SEND_PERMISSION} {ENABLE}"
         raise ToolError(
             f"Lark refused the message to {chat.name} ({detail}){hint if status == 'scope-missing' else ''}"
         ) from exc
@@ -357,17 +426,18 @@ def render(result: SendResult) -> str:
         return f"Dry run, nothing sent. {would}:\n{title}{result.text}\n"
     cut = f" {result.cut} more were cut." if result.cut else ""
     did = "Replaced the card in" if result.updated else "Sent to"
-    return f"{did} {result.to}: {result.characters} characters.{cut}\n"
+    buzzed = " Buzzed you on it." if result.buzzed else f" Not buzzed: {result.note}" if result.note else ""
+    return f"{did} {result.to}: {result.characters} characters.{cut}{buzzed}\n"
 
 
 TOOL = Tool(
     name="lark-send",
     description=(
-        "Post a text message, with an optional title, to the owner's Lark as the personal bot. It can only "
-        "reach a chat on the send list the owner keeps on the dashboard's Lark messages page: with no --to "
-        "it posts to the list's default chat, and a chat id, a person or any chat not on the list is "
+        "Post a message, as a card with an optional title, to the owner's Lark as the personal bot. It can "
+        "only reach a chat on the send list the owner keeps on the dashboard's Lark messages page: with no "
+        "--to it posts to the list's default chat, and a chat id, a person or any chat not on the list is "
         "refused. Use it to tell the owner something, for example that a long task has finished. It never "
-        "tags anyone."
+        "tags anyone. With --buzz it also buzzes the owner, and only the owner, on that message."
     ),
     input=Input,
     run=run,
@@ -377,5 +447,5 @@ TOOL = Tool(
         'shed lark-send --title "Build failed" --text "pms-qat #2368 failed on finance-ai" --dry-run',
         'shed lark-send --to "Team Alpha" --text "Deployed release-2.0.12 to QAT"',
     ),
-    version="0.4.0",
+    version="0.5.0",
 )

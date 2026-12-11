@@ -6,6 +6,7 @@ from __future__ import annotations
 import html
 import importlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -144,6 +145,9 @@ class FakeLark:
         pass
 
 
+_LINK = re.compile(r"\[[^\]]*\]\((https?://[^)]+)\)")
+
+
 class FakeBot:
     """Stands in for the personal bot's client inside lark-send: records each post, or raises."""
 
@@ -152,6 +156,10 @@ class FakeBot:
         self.failure: Exception | None = None
         self.no_replacing: Exception | None = None
         """Raised when a card is to be replaced."""
+        self.buzzes: list[tuple[str, list[str]]] = []
+        """(message id, who was buzzed) of each buzz made."""
+        self.no_buzzing: Exception | None = None
+        """Raised when the owner is to be buzzed."""
 
     def make_client(self, app_id: str, app_secret: str) -> FakeBot:
         return self
@@ -163,7 +171,15 @@ class FakeBot:
         return {"code": 0, "data": {"message_id": f"om_sent_{len(self.posts)}"}}
 
     def patch(self, path: str, json: dict[str, Any] | None = None) -> Any:
-        """Replace an earlier card: recorded after the posts, with the id of the message it replaces."""
+        """Replace an earlier card: recorded after the posts, with the id of the message it replaces.
+
+        A buzz comes the same way and is recorded apart.
+        """
+        if "/urgent_app" in path:
+            if self.no_buzzing is not None:
+                raise self.no_buzzing
+            self.buzzes.append((path.split("/")[-2], (json or {})["user_id_list"]))
+            return {"code": 0, "msg": "success", "data": {"invalid_user_id_list": []}}
         if self.failure is not None or self.no_replacing is not None:
             raise self.failure or self.no_replacing or AssertionError
         replaced = path.rsplit("/", 1)[-1]
@@ -186,7 +202,9 @@ class FakeBot:
                     for part in content["body"]["elements"]
                 ]
                 title = content.get("header", {}).get("title", {}).get("content", "")
-                out.append((body["receive_id"], title, "\n\n".join(one for one in read if one)))
+                # Characters sent by number are read as typed, and a link as its address.
+                text = html.unescape(_LINK.sub(r"\1", "\n\n".join(one for one in read if one)))
+                out.append((body["receive_id"], title, text))
                 continue
             said = content["en_us"]
             out.append((body["receive_id"], said["title"], html.unescape(said["content"][0][0]["text"])))
