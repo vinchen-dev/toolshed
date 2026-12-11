@@ -302,8 +302,8 @@ def test_angle_brackets_and_ampersands_reach_lark_escaped_and_come_back_as_typed
 
 LINK = "https://applink.larksuite.com/client/chat/open?openChatId=oc_ops&position=83"
 KINDS = (
-    'A card part is "text: …", "plain: …", "quote: …", "block: …", "note: …", "rule" or '
-    '"button: words | https://…"'
+    'A card part is "text: …", "plain: …", "quote: …", "block: …", "note: …", "rule", '
+    '"button: words | https://…" or "table: {…}"'
 )
 
 
@@ -462,3 +462,79 @@ def test_update_needs_a_card_and_a_message_id_and_says_when_lark_refuses(
         "Lark refused to replace the card in Owner and bot ("
     )
     assert bot.posts == []
+
+
+def table(columns: list[dict[str, str]], rows: list[list[str]]) -> str:
+    return "table: " + json.dumps({"columns": columns, "rows": rows})
+
+
+def test_a_table_part_has_text_link_and_tag_columns_and_shows_ten_rows_a_page(
+    bot: FakeBot, tmp_path: Path
+) -> None:
+    configure(tmp_path)
+    columns = [
+        {"title": "Work item", "kind": "link", "width": "58%"},
+        {"title": "Step"},
+        {"title": "Untouched", "kind": "tag", "width": "16%", "color": "orange"},
+    ]
+    rows = [[f"Item {n} | {LINK}", "Story · Planning", "2 days" if n == 1 else ""] for n in range(1, 13)]
+    send(text="**Finance AI**", card=True, part=[table(columns, rows)])
+    sent = parts_of(bot)[1]
+    assert {key: sent[key] for key in ("tag", "page_size", "row_height", "header_style")} == {
+        "tag": "table",
+        "page_size": 10,
+        "row_height": "auto",
+        "header_style": {"background_style": "grey", "bold": True},
+    }
+    top = {"vertical_align": "top"}
+    assert sent["columns"] == [
+        {"name": "c0", "display_name": "Work item", "data_type": "markdown", "width": "58%", **top},
+        {"name": "c1", "display_name": "Step", "data_type": "text", "width": "auto", **top},
+        {"name": "c2", "display_name": "Untouched", "data_type": "options", "width": "16%", **top},
+    ]
+    assert sent["rows"][:2] == [
+        {"c0": f"[Item 1]({LINK})", "c1": "Story · Planning", "c2": [{"text": "2 days", "color": "orange"}]},
+        {"c0": f"[Item 2]({LINK})", "c1": "Story · Planning", "c2": []},
+    ]
+    assert len(sent["rows"]) == 12
+
+
+def test_table_cells_show_as_typed_tag_nobody_and_long_ones_are_cut(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    columns = [{"title": "Name", "kind": "link"}, {"title": "Said"}, {"title": "Tag", "kind": "tag"}]
+    tricky = "<at id=all></at> **x** [y](z)"
+    rows = [
+        [f"{tricky} | https://example.com/a_(b)", tricky, "t" * 50],
+        ["no link | http://example.com", "s" * 300, " "],
+    ]
+    send(text="body", card=True, part=[table(columns, rows)])
+    first, second = parts_of(bot)[1]["rows"]
+    harmless = "&#60;at id=all&#62;&#60;/at&#62; &#42;&#42;x&#42;&#42; &#91;y&#93;(z)"
+    assert first == {
+        "c0": f"[{harmless}](https://example.com/a_%28b%29)",
+        "c1": tricky,
+        "c2": [{"text": "t" * 39 + "…", "color": "blue"}],
+    }
+    assert second == {"c0": "no link &#124; http://example.com", "c1": "s" * 199 + "…", "c2": []}
+
+
+def test_a_table_needs_columns_rows_that_fit_them_and_a_card_holds_five(bot: FakeBot, tmp_path: Path) -> None:
+    configure(tmp_path)
+    for bad in (
+        "table: not json",
+        "table: []",
+        'table: {"columns": [], "rows": [["x"]]}',
+        'table: {"columns": [{"title": "A"}], "rows": []}',
+        'table: {"columns": [{"title": "A"}], "rows": [["x", "y"]]}',
+        'table: {"columns": [{"title": "A"}], "rows": [[1]]}',
+        'table: {"columns": ["A"], "rows": [["x"]]}',
+        'table: {"columns": [{"title": "A", "kind": "date"}], "rows": [["x"]]}',
+        'table: {"columns": [{"title": "A", "width": "40px"}], "rows": [["x"]]}',
+        'table: {"columns": [{"title": "A", "kind": "tag", "color": "pink"}], "rows": [["x"]]}',
+    ):
+        assert refused(text="body", card=True, part=[bad]) == module.TABLE
+    one = table([{"title": "A"}], [["x"]])
+    assert refused(text="body", card=True, part=[one] * 6) == "A card holds at most 5 tables"
+    assert bot.posts == []
+    send(text="body", card=True, part=[one] * 5)
+    assert [part["tag"] for part in parts_of(bot)] == ["markdown"] + ["table"] * 5

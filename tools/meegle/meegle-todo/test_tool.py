@@ -280,9 +280,9 @@ def test_items_of_a_space_left_out_later_are_dropped_silently_and_leave_the_remi
 
     assert [i.name for i in todo.items] == ["Master item"]
     assert (todo.left, todo.moved_on, todo.joined) == (0, 0, 0)
-    ((_, title, text),) = world.bot.sent()
+    ((title, spaces, _),) = fakes.reminders(world)
     assert title == "1 open on your Meegle to-do, 1 untouched"
-    assert "Master item" in text and "Finance item" not in text
+    assert [(space, [row[0] for row in rows]) for space, rows in spaces] == [("Master", ["Master item"])]
 
 
 def flag(argv: list[str], name: str) -> str:

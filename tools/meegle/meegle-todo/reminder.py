@@ -6,6 +6,7 @@ that was asleep at the hour sends it when it wakes, the same day only.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 
 from shed.lib.manila import MANILA
@@ -15,9 +16,16 @@ from .record import Held, Record
 from .settings import Settings
 
 MAX_ENTRIES = 15
+MAX_SPACES = 5
+"""A card holds at most five tables, and each space gets one."""
 NAME_WIDTH = 120
 DAY_MS = 86_400_000
 SATURDAY = 5
+COLUMNS = (
+    {"title": "Work item", "kind": "link", "width": "58%"},
+    {"title": "Step", "width": "26%"},
+    {"title": "Untouched", "kind": "tag", "width": "16%", "color": "orange"},
+)
 
 
 def today(at: int) -> str:
@@ -36,42 +44,46 @@ def why_not_due(config: Settings, record: Record, at: int) -> str:
     return "not due yet" if when.hour < config.reminder_hour else ""
 
 
-def _entry(held: Held, at: int, stale: bool) -> str:
+def _row(held: Held, at: int, stale: bool) -> list[str]:
+    """One work item as a table row: its name as a link, its type and step, and how long it lay untouched."""
     cut = lark_alerts().cut
-    where = f"{cut(held.type_name, NAME_WIDTH)} · {cut(held.step, NAME_WIDTH)}"
-    if stale:
-        days = (at * 1000 - held.updated_at) // DAY_MS
-        where += f" · untouched {days} day{'' if days == 1 else 's'}"
-    return f"{cut(held.name, NAME_WIDTH)}\n{where}\n{held.link}"
+    days = (at * 1000 - held.updated_at) // DAY_MS
+    untouched = f"{days} day{'' if days == 1 else 's'}" if stale else ""
+    step = f"{cut(held.type_name, NAME_WIDTH)} · {cut(held.step, NAME_WIDTH)}"
+    return [f"{cut(held.name, NAME_WIDTH)} | {held.link}", step, untouched]
 
 
-def _text(shown: list[Held], total: int, at: int, page: str, stale: set[str]) -> str:
-    """The entries grouped by space, the space with the oldest entry first, and a line for the rest."""
+def _grouped(ordered: list[Held]) -> dict[str, list[Held]]:
+    """The first items by space, the space with the oldest change first, within the entry and space caps."""
     groups: dict[str, list[Held]] = {}
-    for held in shown:
-        groups.setdefault(held.space_name, []).append(held)
-    parts: list[str] = []
-    for space, ones in groups.items():
-        parts.append(lark_alerts().cut(space, NAME_WIDTH))
-        parts.extend(_entry(one, at, one.key in stale) for one in ones)
-    rest = total - len(shown)
-    if rest:
-        parts.append(f"and {rest} more on the dashboard's Meegle to-do page: {page}")
-    return "\n\n".join(parts)
+    listed = 0
+    for held in ordered:
+        if listed == MAX_ENTRIES:
+            break
+        if held.space_name in groups or len(groups) < MAX_SPACES:
+            groups.setdefault(held.space_name, []).append(held)
+            listed += 1
+    return groups
 
 
-def message(items: list[Held], stale: set[str], at: int, cap: int) -> tuple[str, str, int]:
-    """(title, text, how many it lists) for the open work items, oldest change first, the untouched ones (keys
-    in `stale`) marked, within the text cap."""
+def message(items: list[Held], stale: set[str], at: int) -> tuple[str, str, list[str], int]:
+    """(title, text, card parts, how many it lists) for the open work items, oldest change first: a table per
+    space under its name, the untouched ones (keys in `stale`) marked, and a line for those left out."""
     from shed.ui import DEFAULT_PORT  # local: the dashboard module is heavy and only the reminder needs it
 
-    page = f"http://127.0.0.1:{DEFAULT_PORT}/page/meegle-todo"
     ordered = sorted(items, key=lambda held: (held.updated_at, held.key))
-    count = min(len(ordered), MAX_ENTRIES)
-    text = _text(ordered[:count], len(ordered), at, page, stale)
-    while len(text) > cap and count > 1:
-        count -= 1
-        text = _text(ordered[:count], len(ordered), at, page, stale)
+    groups = _grouped(ordered)
+    blocks: list[str] = []
+    for space, ones in groups.items():
+        rows = [_row(one, at, one.key in stale) for one in ones]
+        blocks.append(f"text: **{lark_alerts().cut(space, NAME_WIDTH)}**")
+        blocks.append("table: " + json.dumps({"columns": COLUMNS, "rows": rows}, ensure_ascii=False))
+    listed = sum(len(ones) for ones in groups.values())
+    if len(ordered) > listed:
+        page = f"http://127.0.0.1:{DEFAULT_PORT}/page/meegle-todo"
+        blocks.append(f"text: and {len(ordered) - listed} more on the dashboard's Meegle to-do page: {page}")
     title = f"{len(ordered)} open on your Meegle to-do"
     marked = sum(1 for held in ordered if held.key in stale)
-    return (f"{title}, {marked} untouched" if marked else title), text, count
+    # The first space's name is the card's body; every table and later name follows it as a part.
+    text = blocks[0].removeprefix("text: ")
+    return (f"{title}, {marked} untouched" if marked else title), text, blocks[1:], listed

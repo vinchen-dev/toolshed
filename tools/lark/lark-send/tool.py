@@ -28,10 +28,26 @@ BLOCK_CAP = 12000
 """A code block may hold a log, so it gets more room than the other parts."""
 NOTE_CAP = 200
 PART_KINDS = (
-    'A card part is "text: …", "plain: …", "quote: …", "block: …", "note: …", "rule" or '
-    '"button: words | https://…"'
+    'A card part is "text: …", "plain: …", "quote: …", "block: …", "note: …", "rule", '
+    '"button: words | https://…" or "table: {…}"'
 )
 BUTTON = 'A card button is "button: words | https://…": it needs words and an https link'
+TABLE = (
+    'A card table is "table: " and then JSON: {"columns": [{"title": "…", "kind": "text", "link" or '
+    '"tag", "width": "auto", "120px" or "40%", "color" of its tags: "blue", "green", "orange" or "red"}], '
+    '"rows": [[one cell per column, a link cell as "words | https://…"]]}'
+)
+TABLE_CAP = 5
+"""Lark shows at most five tables in one card."""
+TABLE_PAGE = 10
+"""The rows a table shows at once; Lark pages through the rest."""
+CELL_CAP = 200
+TAG_CAP = 40
+# A link column is Lark markdown, so its words go by number as a card's body does.
+TABLE_KINDS = {"text": "text", "link": "markdown", "tag": "options"}
+TAG_COLORS = ("blue", "green", "orange", "red")
+_WIDTH_RE = re.compile(r"auto|(?:100|[1-9]\d?)%|(?:[89]\d|[1-5]\d\d|600)px")
+_HTTPS_RE = re.compile(r"https://[^\s<>\"'\[\]]+")
 # In a card's body Lark reads tags, links and code marks; each is swapped for a look-alike that it does not.
 _HARMLESS = str.maketrans({"<": "(", ">": ")", "[": "(", "]": ")", "`": "'", "~": "-", "\\": "/"})
 _BY_NUMBER = {ord(mark): f"&#{ord(mark)};" for mark in "&<>[]*_`~\\#|"}
@@ -56,7 +72,8 @@ class Input(BaseModel):
         default_factory=list,
         description="With --card: what follows the body, in the order given. Each is `text: …` (bold marks "
         "work), `plain: …` (shown exactly as typed), `quote: …` (a quoted passage, as typed), `block: …` "
-        "(a code block), `note: …` (small and grey), `rule` (a dividing line) or `button: words | https://…`",
+        "(a code block), `note: …` (small and grey), `rule` (a dividing line), `button: words | https://…` "
+        "or `table: {…}` (a table given as JSON; a wrong one is refused with the form it takes)",
     )
     update: str | None = Field(
         None,
@@ -147,6 +164,60 @@ def bold_only(text: str) -> str:
     return "".join(marked)
 
 
+def _column(at: int, spec: Any) -> tuple[dict[str, Any], str, str]:
+    """One column in Lark's form, with its kind and its tags' colour, from a table part's JSON."""
+    if not isinstance(spec, dict):
+        raise ToolError(TABLE)
+    title, kind = spec.get("title"), spec.get("kind", "text")
+    width, color = spec.get("width", "auto"), spec.get("color", "blue")
+    if not isinstance(title, str) or kind not in TABLE_KINDS or color not in TAG_COLORS:
+        raise ToolError(TABLE)
+    if not isinstance(width, str) or not _WIDTH_RE.fullmatch(width):
+        raise ToolError(TABLE)
+    shape = {"name": f"c{at}", "display_name": _cut(title, NOTE_CAP), "data_type": TABLE_KINDS[kind]}
+    return {**shape, "width": width, "vertical_align": "top"}, kind, color
+
+
+def _cell(kind: str, color: str, value: str) -> Any:
+    """One cell: text as typed, a link from `words | https://…` (else the cell as typed) or one tag."""
+    if kind == "tag":
+        return [{"text": _cut(value, TAG_CAP), "color": color}] if value.strip() else []
+    if kind == "text":
+        return _cut(value, CELL_CAP)
+    words, _, url = (piece.strip() for piece in value.rpartition(" | "))
+    if words and _HTTPS_RE.fullmatch(url):
+        label = _cut(words, CELL_CAP).translate(_BY_NUMBER)
+        return f"[{label}]({url.replace('(', '%28').replace(')', '%29')})"
+    return _cut(value, CELL_CAP).translate(_BY_NUMBER)
+
+
+def _table(content: str) -> dict[str, Any]:
+    """A table from its JSON form, with rows that grow to fit their cells."""
+    try:
+        spec = json.loads(content)
+    except ValueError as exc:
+        raise ToolError(TABLE) from exc
+    columns = spec.get("columns") if isinstance(spec, dict) else None
+    rows = spec.get("rows") if isinstance(spec, dict) else None
+    if not isinstance(columns, list) or not columns or not isinstance(rows, list) or not rows:
+        raise ToolError(TABLE)
+    shaped = [_column(at, one) for at, one in enumerate(columns)]
+    filled: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, list) or len(row) != len(shaped) or not all(isinstance(c, str) for c in row):
+            raise ToolError(TABLE)
+        cells = zip(shaped, row, strict=True)
+        filled.append({column["name"]: _cell(kind, color, cell) for (column, kind, color), cell in cells})
+    return {
+        "tag": "table",
+        "page_size": min(len(filled), TABLE_PAGE),
+        "row_height": "auto",
+        "header_style": {"background_style": "grey", "bold": True},
+        "columns": [column for column, _, _ in shaped],
+        "rows": filled,
+    }
+
+
 def _part(spec: str) -> dict[str, Any]:
     """One part of a card from its `kind: content` form; only a `text` part is read for bold."""
     kind, _, content = (piece.strip() for piece in spec.partition(":"))
@@ -174,11 +245,15 @@ def _part(spec: str) -> dict[str, Any]:
         label = {"tag": "plain_text", "content": words}
         opens = [{"type": "open_url", "default_url": url}]
         return {"tag": "button", "type": "default", "text": label, "behaviors": opens}
+    if kind == "table" and content:
+        return _table(content)
     raise ToolError(f'{PART_KINDS}, not "{spec}"')
 
 
 def card(parts: list[str], title: str, text: str) -> str:
     """The card in Lark's 2.0 form, which has the quoted passage: the text as its body, then each part."""
+    if sum(spec.partition(":")[0].strip() == "table" for spec in parts) > TABLE_CAP:
+        raise ToolError(f"A card holds at most {TABLE_CAP} tables")
     head = {"header": {"template": "blue", "title": {"tag": "plain_text", "content": title}}} if title else {}
     elements = [{"tag": "markdown", "content": bold_only(text)}, *(_part(spec) for spec in parts)]
     whole = {"schema": "2.0", "config": {"update_multi": True}, **head, "body": {"elements": elements}}
@@ -302,5 +377,5 @@ TOOL = Tool(
         'shed lark-send --title "Build failed" --text "pms-qat #2368 failed on finance-ai" --dry-run',
         'shed lark-send --to "Team Alpha" --text "Deployed release-2.0.12 to QAT"',
     ),
-    version="0.3.0",
+    version="0.4.0",
 )

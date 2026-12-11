@@ -302,9 +302,8 @@ class _Check:
         record.reminder_day = reminder.today(self.at_now)
         if items:
             send = load_tool("lark-send")
-            cap = load_tool_module("lark-send").TEXT_CAP
-            title, text, listed = reminder.message(items, stale, self.at_now, cap)
-            send.run(send.input(text=text, title=title), self.ctx)
+            title, text, parts, listed = reminder.message(items, stale, self.at_now)
+            send.run(send.input(text=text, title=title, card=True, part=parts), self.ctx)
             self.posted += 1
             record.reminder_at, record.reminder_count, record.reminder_total = self.at_now, listed, len(items)
         records.save(record)

@@ -4,6 +4,7 @@ and the world that holds both with the clock."""
 
 from __future__ import annotations
 
+import html
 import importlib
 import json
 import re
@@ -450,3 +451,36 @@ def failed(world: World, **flags: Any) -> str:
 def alerts(world: World) -> list[tuple[str, str, str]]:
     """What was posted, without the morning list (the reminder run posts it whenever anything is open)."""
     return [sent for sent in world.bot.sent() if "open on your Meegle to-do" not in sent[1]]
+
+
+_LINKED = re.compile(r"\[(.*)\]\((https://[^)]+)\)")
+_ADDRESS = re.compile(r"\[[^\]]*\]\((https?://[^)]+)\)")
+Space = tuple[str, list[list[str]]]
+
+
+def _read_row(row: dict[str, Any]) -> list[str]:
+    """A table row as the owner reads it: the work item's name and link, its step, and its untouched tag."""
+    linked = _LINKED.fullmatch(row["c0"])
+    name, link = (linked[1], linked[2]) if linked else (row["c0"], "")
+    return [html.unescape(name), link, row["c1"], "".join(tag["text"] for tag in row["c2"])]
+
+
+def reminders(world: World) -> list[tuple[str, list[Space], str]]:
+    """Each morning list posted: its title, each space's name with its table rows, and the closing line."""
+    out = []
+    for body in world.bot.posts:
+        card = json.loads(body["content"])
+        title = card.get("header", {}).get("title", {}).get("content", "")
+        if body["msg_type"] != "interactive" or "open on your Meegle to-do" not in title:
+            continue
+        spaces: list[Space] = []
+        closing = ""
+        for element in card["body"]["elements"]:
+            if element["tag"] == "table":
+                spaces[-1][1].extend(_read_row(row) for row in element["rows"])
+            elif element["content"].startswith("**"):
+                spaces.append((html.unescape(element["content"].strip("*")), []))
+            else:  # a link reads as its address
+                closing = html.unescape(_ADDRESS.sub(r"\1", element["content"]))
+        out.append((title, spaces, closing))
+    return out
