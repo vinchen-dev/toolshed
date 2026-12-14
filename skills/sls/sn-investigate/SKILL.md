@@ -28,6 +28,7 @@ Do the steps in order and stop early only when a step settles the question.
    - A note saying the pull stopped at `--limit` means the count and last seen are too low: narrow the window or add `--container` before quoting numbers.
    - Add `--around 30` to see every line of that container 30 seconds either side of the latest occurrence. This is how you find what the process was doing just before it failed.
    - For one finance-ai request, match its trace id with `--container finance-ai`.
+   - When the question is about one PMS proposal (what was sent to the merchant, what came back), start with `shed proposal-logs --proposal <id> --env <env>`; the `pms-proposal-logs` skill says how to read it.
    - Need raw lines or a custom SLS query? `shed sls-logs --query '<query>' --project ... --logstore ...`. A console CSV export from the user goes through `shed sls-csv`.
 4. **Code: why.** Start from what the logs gave you: a frame (`/app/src/...js:102` maps to `server/src/...` or `src/...` in the repo) or the message text.
    - If the repo has `graphify-out/`, use the graph before searching: `shed graph-query --repo <repo> --question "<what the failing path does>"`, then `--explain <function>` for its neighbours and `--affected <function>` for what else a fix would touch. Open source files only once the graph has pointed at them.

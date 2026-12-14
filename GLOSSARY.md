@@ -50,7 +50,7 @@ _Avoid_: tag, ping, notification
 
 **Answered**:
 The state of a mention once the owner has posted after it, in the same thread or in the group when it is not in a thread, or has reacted to it with Done, Yes or No. Any other reaction leaves it pending.
-_Avoid_: handled, read, resolved, seen
+_Avoid_: handled, read, resolved (resolved is a state of a tracked message), seen
 
 **Pending**:
 The state of a mention that is not yet answered.
@@ -93,7 +93,7 @@ A message the personal bot posts to the default chat because the owner was menti
 _Avoid_: mention notification, ping, digest (a digest repeats and lists the pending mentions)
 
 **Request**:
-A message the owner posts in the default chat that mentions the personal bot, asking for an investigation.
+A message the owner posts in the default chat that mentions the personal bot, asking for an investigation. A mention of the owner that needs looking into is handed over by the mention alerts and investigated the same way; it is still called a mention. A request whose words begin with "track" is a track request instead.
 _Avoid_: command, prompt, task, ask
 
 **Material**:
@@ -107,3 +107,81 @@ _Avoid_: job, run, task
 **Findings**:
 The message the personal bot posts to the default chat with what an investigation found.
 _Avoid_: report, answer (answered is a state of a mention), reply
+
+**Tracked message**:
+A conversation the owner is in, kept on their tracked list until they resolve it: a mention whose mention alert was posted, a thread where someone else posted after the owner, or a message the owner added with a track request.
+_Avoid_: task, ticket, follow-up, bookmark
+
+**Track request**:
+A request whose words begin with "track": it adds the message it replies to, the message link in it, or what the owner forwarded just before it to the tracked list, and starts no investigation.
+_Avoid_: bookmark, save, pin
+
+**Ongoing**:
+The state of a tracked message until the owner resolves it. An ongoing tracked message never ages out.
+_Avoid_: open, pending (pending is a state of a mention), active
+
+**Resolved**:
+The state of a tracked message the owner closed, with a Done reaction on the personal bot's message about it or on the Tracked tab of the dashboard's Lark messages page. Only the owner resolves one, and it leaves the list 30 days later.
+_Avoid_: done, closed, answered (answered is a state of a mention), completed
+
+### Meegle
+
+**Meegle to-do**:
+The work items Meegle shows as waiting on the owner: those whose current step the owner owns. A work item is assigned to the owner while it is on the to-do.
+_Avoid_: my tickets, backlog, queue
+
+**Step**:
+The node (in a node-flow work item) or the state (in a state-flow work item) that puts a work item on the owner's to-do.
+_Avoid_: stage, status (a status is one kind of step)
+
+**Assignment alert**:
+A message the personal bot posts to the default chat because a work item joined the owner's Meegle to-do or was taken off them, sent once per change.
+_Avoid_: notification, ping, digest
+
+**Untouched**:
+A work item on the Meegle to-do that nobody has changed for at least the untouched threshold (one day unless the owner chose otherwise).
+_Avoid_: stale, idle, pending
+
+**Morning reminder**:
+A message the personal bot posts to the default chat once a day that lists the untouched work items.
+_Avoid_: digest (a digest lists pending mentions), summary, report
+
+### PMS logs
+
+**Proposal trail**:
+The log lines of the SLS logstore that name one PMS proposal, in time order.
+_Avoid_: proposal history (that is the proposal's record in the database), audit log
+
+**Stage**:
+The part of a proposal's dealings with a merchant that a log line belongs to: request, query, callback or token, and other for everything else. It is read from the line's wording, except for PMS's own `merchantPaymentEvent` lines, which state it.
+_Avoid_: step (a step is Meegle's), phase, type
+
+**Merchant traffic**:
+The lines of a proposal trail in the stages request, query, callback and token: what PMS sent to a merchant and what came back.
+_Avoid_: third-party logs, gateway logs
+
+### Attendance
+
+**Clock-in**, **Clock-out**:
+The time Lark's Attendance recorded the owner arriving or leaving, with what Lark made of it (its result: Normal, Late, Lack for none, NoNeedCheck for none needed, Todo for not yet).
+_Avoid_: check-in, check-out (Lark's field names), punch, time in, time out
+
+**Supplement**:
+What Lark says explains a clock's result when something does: Travel, Leave, GoOut and the like. A clock-out with a supplement is covered by a request.
+_Avoid_: reason, excuse, note
+
+**Shift end**:
+When Lark says the day's shift ends. On a flexible shift it follows the clock-in.
+_Avoid_: off-duty time, end of day
+
+**Owed clock-out**:
+A clock-out Lark still expects: the owner clocked in, has not clocked out, Lark's result does not settle it and no supplement covers it.
+_Avoid_: missing clock-out (Lark marks that only after the day, as Lack), pending
+
+**Clock-out reminder**:
+A card the personal bot posts to the default chat, with a buzz, while a clock-out is owed: 30 and 5 minutes before the shift end, at it, and a last time 5 minutes after.
+_Avoid_: attendance alert, morning reminder (that one lists Meegle work items)
+
+**Buzz**:
+Lark's urgent notice on one message, which stays on the owner's screen until they open it. The personal bot can buzz only the owner, and only on a message it sent.
+_Avoid_: ping, push, urgent message, tag (a buzz names nobody in the message)

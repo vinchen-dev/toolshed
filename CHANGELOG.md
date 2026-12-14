@@ -6,6 +6,132 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-14
+
+### Added
+- `lark-attendance` (lark): lists your Lark attendance, read by the personal bot: each day's clock-in and
+  clock-out in Manila time, what Lark made of each (Normal, Late, Lack, NoNeedCheck, Todo), the supplement
+  that explains one (Travel, Leave), the shift's end, the time worked, and the days without a clock-out. With
+  `--notify`, for a scheduled job, it reminds you to clock out, in the default chat with a buzz: 30 and 5
+  minutes before today's shift ends, when it ends, and a last time 5 minutes after (`--before`, `--after`),
+  each only while Lark has no clock-out. No reminder when a request covers the clock-out or Lark
+  needs none. Lark is asked only when something may be due, so the job can run every minute. The personal
+  bot needs `attendance:task:readonly` and `contact:user.employee_id:readonly`; when Lark refuses the read it
+  says once that clock-out reminders have stopped.
+- `lark-send` 0.5.0: `--buzz` also buzzes you on the message, which Lark keeps on your screen until you open
+  it. Only the owner is buzzed. It needs the bot permission `im:message.urgent`; a buzz that Lark
+  refuses leaves the message sent, and the result says why (`buzzed`, `note`).
+- `lark-send` 0.4.0: a `table: {…}` part adds a table to a card. Its JSON gives the columns (text, a link
+  written `words | https://…`, or one coloured tag) and the rows; ten rows show at a time, and a card holds
+  at most five tables.
+- `lark-send` 0.3.0: `--update <message id>` (with `--card`) replaces a card the personal bot sent earlier,
+  in place, and posts no new message.
+- `lark-inbox` 0.5.0: `--buzz` (beside `--notify`) buzzes you on each mention alert, single or combined, through
+  `lark-send --buzz`. An alert whose buzz Lark refuses is still posted and announced, and the run says why in
+  a note, once per reason.
+- `lark-inbox` 0.4.0: `--investigate` (beside `--summary`) hands a mention that can only be answered by looking
+  into code, logs or data to the personal bot's investigations. The mention's session says what has to be
+  found out; the alert shows it under "Investigating"; `lark-requests` works it in its queue, within its
+  limits, and posts the findings with a suggested reply based on them.
+- `lark-inbox` 0.3.0: `--logs` (beside `--summary`) lets the session of a mention read a PMS proposal's logs
+  when the mention asks for them. The session may call `proposal-logs` and no other tool of the shed, for the
+  id in the message, in the environment the message or the group's name states (PROD and then QAT when
+  neither says), by the `pms-proposal-logs` skill. The alert says what the logs show in a section of its own,
+  "From the logs": every line to and from the merchant, as SLS stores it (`proposal-logs --raw`), in one
+  code block.
+  An "Issues" section follows with what went wrong as the session read it and the lines that report a
+  failure, then a button that opens the same search in the SLS console. A drafted reply is based on what
+  the session read. A machine without `proposal-logs` says so in a note.
+- `proposal-logs` (sls): the log trail of one PMS proposal from SLS. Give it a proposal id and it returns
+  the lines PMS logged for it in time order, each tagged with a stage read from its wording: `request` (the
+  cash-in or cash-out sent to the merchant and its answer), `query` (status checks), `callback`, `token` or
+  `other`. A plain run shows the traffic with the merchant and counts the rest; `--stage` picks others or
+  `all`. A line that repeats, as a polled query does, is one row with its count and latest text; PMS's own
+  `merchantPaymentEvent` records read as `event:` rows with outcome, duration and error fields. A trail
+  longer than `--limit` is read from both ends, so its start and its latest state are kept. It lists the
+  trace ids of the API requests that named the proposal, for `error-trace`, and cuts lines that mention
+  credentials. A row that reports a failure is marked and listed under "issues", whatever its stage: PMS
+  logged it as a warning or an error, or its label says so (error, failed, invalid, timeout and the like).
+  The result carries a link to the same search in the SLS console (`SLS_CONSOLE` names the console's host).
+  A record that joins several lines is read line by line. `--raw` shows each line as SLS stores it, with
+  the scheduler's prefix or the API pod's JSON wrapper, in place of the line the app wrote. It looks back 30 days unless told otherwise. The new `pms-proposal-logs` skill says when to
+  run it and how to report.
+- `sls-logs` 0.2.0: `--newest-first` reads the newest lines first, so a pull that stops at `--limit` keeps
+  the latest lines instead of the earliest.
+- `lark-inbox` 0.2.0: `--summary` adds to each mention alert two or three lines on what is being asked of you,
+  written by a short Claude Code session that reads only the message and what led to it (its thread, or the
+  fifteen messages before it), on a small model (`--model`, default haiku). The alert waits for it, a few
+  seconds as a rule and never more than three minutes; more than three new mentions at once still go out
+  combined, without summaries. The link in an alert now opens the group at the message when Lark gives the
+  message's position.
+  `--card` posts each single alert as a card laid out like Lark's own preview of a message: who and when,
+  the message, then the summary with its key phrases in bold and a View Details button that opens the group
+  at the message. Mentioning yourself in the default chat now raises an alert, as a way to try one; your
+  own mentions elsewhere are still left out. `--reply` adds a draft of the reply you could send, in a section of its own and shown as a
+  quoted passage; it is written by the rules of the dev-reply skill when that skill is installed.
+- `lark-send` 0.2.0: `--card` sends a card with the title as its header and the text as its body, where
+  `**double asterisks**` make bold and nothing else is markup; each `--part` adds what follows, in order:
+  `text: …`, `plain: …` (shown exactly as typed), `quote: …` (a quoted passage), `block: …` (a code block),
+  `note: …`, `rule` or `button: words | https://…`. The card is sent in Lark's 2.0 card form. Seen
+  live: a card whose parts held tag markup tagged nobody.
+- `meegle-todo` (meegle): lists your Meegle to-do (the work items whose current node or state you own) space
+  by space, with each item's step, last change, link and whether it is untouched. With `--notify`, for a
+  scheduled job, it posts an assignment alert to the default chat when a work item is assigned to you or taken
+  off you, and a morning list of your open work items with the untouched ones marked (09:00 on weekdays by
+  default); `--remind-now` sends
+  the reminder at once. Its dashboard page, "Meegle to-do", shows the to-do and holds the settings
+  (`~/.config/shed/meegle.toml`) and the spaces to watch. It reads Meegle through the claude.ai Meegle
+  connector in a short, read-only Claude Code session (no plug-in or env file needed); run it every 15 minutes.
+  Work items in a step whose name says Done (Dev Done, Testing Done, Done) are left out; a node-flow work item
+  that Meegle also lists for a node ahead you own, such as its end node Done, is kept at its current step. A **Weekly report**
+  setting on the page picks a space and work item type: that space is left out of alerts and the reminder,
+  and each reminder morning the job posts when last week's report is not created or not done, and on Friday
+  when this week's is not created, with both weeks' reports and their steps, which the page also shows. The page's **Check now**
+  button runs the job at once.
+- `lark-track` (lark): keeps the conversations you are in until you resolve them: the mentions whose
+  mention alert was posted, the threads where someone else posted after you, and the messages you add from
+  the default chat with `@personal bot track` (a message link with your words, a reply, or what you
+  forwarded just before). It lists them with who, the group, when and a link, never anyone else's text.
+  With `--work`, for a job every five minutes, it keeps the list, resolves one when you give the personal
+  bot's message about it a Done reaction, and posts a daily list card at 09:00 and 17:00 on weekdays when
+  something is ongoing. Its dashboard page, the Tracked tab of Lark messages, lists them with Resolve and Reopen and sets the list's
+  hours and days (`~/.config/shed/lark-track.toml`, `SHED_LARK_TRACK_SETTINGS`). Resolved ones leave after 30
+  days; ongoing ones never do.
+
+### Changed
+- The dashboard: a tool page can be a tab of another tool's page, by setting `TAB_OF` in its `page.py`,
+  under one nav link. Lark messages opens on the Tracked tab (`lark-track`), beside its Send list tab.
+- `lark-requests` 0.2.0: a request whose words begin with `track` starts no investigation; it hands the
+  message to `lark-track` and the personal bot confirms "Tracking: …", "Already tracked: …", "Nothing to
+  track", "Nothing new to track" (a reply to one of its own messages, since mentions are tracked by
+  themselves) or "Tracking is not running". A request's state can be `tracked` or `untracked`.
+- `lark-inbox`: a mention alert posted on its own keeps the id of the message that carries it, so a Done
+  reaction on it resolves that mention on the tracked list.
+- `meegle-todo`: the morning reminder is a table per space, under the space's name: the work item as a link,
+  its type and step, and how long it has lain untouched as an orange tag. It lists up to five spaces, and the
+  closing line counts the items of any others with those past the fifteenth.
+- `lark-send` 0.5.0: every message is a card, so every message of the personal bot is one (mention alerts,
+  requests, the Meegle to-do). The title is the header and the text the body: it shows as typed, `**double
+  asterisks**` make bold and an address becomes a link. `--card` is no longer needed and `--part` and
+  `--update` work without it.
+- `agent-watch`: a session that was cut off mid-turn (`gone`) leaves the list, and the count of sessions that
+  need attention, an hour after its last sign of life. Ended sessions still stay for `--retain`, a day by
+  default.
+- `lark-requests`: a session at work is announced by a card, and what becomes of it (findings, a failure or
+  the time limit) replaces that card in place; when it cannot be replaced, a new message is posted. Findings
+  are a card: a summary of two or three sentences, a suggested reply as a quoted passage when one was asked
+  for, then the details with quoted log lines in code blocks, and the line that continues the session.
+- `lark-requests`: a mention of you that the mention alerts hand over is investigated like a request of your
+  own. Its start is not announced a second time, and messages about it name it as a mention.
+- `lark-send`: a card's `block` part holds up to 12,000 characters, so it can carry a log; other parts keep
+  their 1,500. Lark took a card with a 10,000-character block.
+- `lark-requests`: an investigation session may also use `proposal-logs`, so a request such as "check logs of
+  proposal …" can be answered from the logs.
+- Dashboard: the "Lark sending" page is now named "Lark messages" (its address, `/page/lark-send`, is unchanged), and the messages that point to it say so.
+- The meegle feature needs lark, so switching it on brings lark and sls.
+- The alert batching moved from `lark-inbox` to sit beside `lark-send`, and `lark-send`'s settings module
+  gained `write(path, document, name)`, so other tools reuse them; mention alerts are unchanged.
+
 ### Fixed
 
 - `lark-requests`: a session is given only the read-only tools of switched-on features, so `--check` no
@@ -406,9 +532,10 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 | sls-login | 0.2.0 | `--minutes` at most 60 (0.1.0 was the first version) |
 | lark-app-access | 0.3.0 | the `user-read-message` and `user-members` probes under `--user` (0.2.0 added `--user`, `--group` and `--private-group`; 0.1.0 was the first version) |
 | lark-login | 0.1.0 | first version |
-| lark-send | 0.3.0 | `--update` replaces a card sent earlier (0.2.0 added `--card` and `--part`; 0.1.0 was the first version) |
-| lark-inbox | 0.4.0 | `--investigate` (0.3.0 added `--logs`; 0.2.0 added `--summary`, `--reply`, `--model` and `--card`; 0.1.0 was the first version) |
+| lark-send | 0.5.0 | `--buzz`, and every message is a card (0.4.0 added the `table` part; 0.3.0 added `--update`; 0.2.0 added `--card` and `--part`; 0.1.0 was the first version) |
+| lark-inbox | 0.5.0 | `--buzz` (0.4.0 added `--investigate`; 0.3.0 added `--logs`; 0.2.0 added `--summary`, `--reply`, `--model` and `--card`; 0.1.0 was the first version) |
 | lark-requests | 0.1.0 | first version |
+| lark-attendance | 0.1.0 | first version |
 | jobs-status | 0.2.0 | `off_feature` on each job (0.1.0 was the first version) |
 | vault-recall | 0.2.0 | moved to `core/vault`; `--open` removed, `--all` added, result per project (0.1.0 was the first version) |
 | vault-projects, vault-open, vault-mark, vault-init, vault-bump, vault-check, vault-status, vault-hook, vault-setup, vault-scan, vault-hub | 0.1.0 | first version |
