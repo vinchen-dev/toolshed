@@ -56,9 +56,11 @@ def ask(message_id: str, words: str = "", *, at: int, **more: Any) -> dict[str, 
 
 
 class FakeChat:
-    """Lark as the owner sees the default chat: its newest messages, and one message with its parts by id.
+    """Lark as the owner sees the default chat: its newest messages, and one message with its parts by id,
+    and the names of the owner's groups and of a group's members.
 
-    `failure` is raised by every read; an id in `by_id` answers with that list, or raises it.
+    `failure` is raised by every read; an id in `by_id` answers with that list, or raises it; `groups` and
+    `members` (id to name) may be the error Lark answers instead.
     """
 
     def __init__(self) -> None:
@@ -66,6 +68,8 @@ class FakeChat:
         self.by_id: dict[str, Any] = {}
         self.failure: Exception | None = None
         self.calls: list[tuple[str, Any]] = []
+        self.groups: Any = {"oc_ops": "Ops", CHAT: "Owner and bot"}
+        self.members: Any = {"ou_colleague": "Colleague", "ou_owner": "Owner"}
 
     def add(self, *messages: dict[str, Any]) -> None:
         for one in messages:
@@ -80,6 +84,11 @@ class FakeChat:
             assert asked["container_id"] == CHAT, "only the default chat is read"
             newest = sorted(self.messages.values(), key=lambda m: int(m["create_time"]), reverse=True)
             return {"data": {"items": newest[: int(asked["page_size"])], "has_more": False}}
+        if path == "/im/v1/chats" or path.endswith("/members"):
+            names, key = (self.groups, "chat_id") if path == "/im/v1/chats" else (self.members, "member_id")
+            if isinstance(names, Exception):
+                raise names
+            return {"data": {"items": [{key: one, "name": name} for one, name in names.items()]}}
         message_id = path.rsplit("/", 1)[1]
         answer = self.by_id.get(
             message_id, [self.messages[message_id]] if message_id in self.messages else []

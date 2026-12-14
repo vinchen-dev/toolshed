@@ -40,6 +40,7 @@ LARK = [
     "login",
     "requests",
     "send",
+    "track",
 ]
 LARK_TOOLS = [f"lark-{name}" for name in LARK]
 FEATURES: dict[str, tuple[list[str], bool, list[str]]] = {

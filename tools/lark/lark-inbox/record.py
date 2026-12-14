@@ -32,6 +32,8 @@ class Entry(BaseModel):
     pid: int = 0
     """The session that writes its summary, while its state is summarising."""
     started_at: int = 0
+    alert_id: str = ""
+    """The message that announced it on its own; empty when a combined alert did."""
 
 
 class Record(BaseModel):

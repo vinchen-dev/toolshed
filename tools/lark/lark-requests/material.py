@@ -68,16 +68,13 @@ def _opened(chat: chats.Chat, message_id: str) -> list[Piece]:
     return [_piece(found[0])] if found else []
 
 
-def gather(
-    request: Any, newest: list[Any], requests: list[Any], owner_id: str, chat: chats.Chat
-) -> list[Piece]:
-    """The material of one request, oldest first."""
-    if request.parent_id:
-        return _opened(chat, request.parent_id)
-    earlier = [one.at for one in requests if one.at < request.at]
-    start = max([request.at - BEFORE_S, *earlier])
+def earlier(request: Any, newest: list[Any], requests: list[Any], owner_id: str) -> list[Any]:
+    """What the owner sent to the default chat in the thirty minutes before a request and since the request
+    before it, oldest first."""
+    before = [one.at for one in requests if one.at < request.at]
+    start = max([request.at - BEFORE_S, *before])
     made = {one.message_id for one in requests}
-    before = [
+    return [
         one
         for one in newest
         if start < one.at <= request.at
@@ -85,8 +82,16 @@ def gather(
         and one.message_id not in made
         and not one.recalled
     ]
+
+
+def gather(
+    request: Any, newest: list[Any], requests: list[Any], owner_id: str, chat: chats.Chat
+) -> list[Piece]:
+    """The material of one request, oldest first."""
+    if request.parent_id:
+        return _opened(chat, request.parent_id)
     pieces: list[Piece] = []
-    for one in before[-MESSAGES_CAP:]:
+    for one in earlier(request, newest, requests, owner_id)[-MESSAGES_CAP:]:
         pieces += _opened(chat, one.message_id) if one.kind == MERGED else [_piece(one)]
     return pieces
 

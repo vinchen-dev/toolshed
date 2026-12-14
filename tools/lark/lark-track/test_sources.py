@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+import importlib
+from typing import Any
+
+from shed.registry import load_tool_module
+
+fakes = importlib.import_module(f"{load_tool_module('lark-track').__package__}.fakes")
+NOW, MINUTE, OPS_LINK = fakes.NOW, fakes.MINUTE, fakes.OPS_LINK
+alerted, begun, records = fakes.alerted, fakes.begun, fakes.records
+
+
+def items() -> dict[str, Any]:
+    return records.load().items
+
+
+def test_an_alerted_mention_becomes_one_ongoing_mention_with_where_who_when_its_link_and_its_alert(
+    world: Any,
+) -> None:
+    begun(world)
+    alerted("om_a", found_at=world.now, position="42", alert_id="om_sent_9")
+    result, shown = world.run(work=True)
+    assert items()["om_a"].model_dump() == {
+        "kind": "mention",
+        "state": "ongoing",
+        "tracked_at": NOW + MINUTE,
+        "resolved_at": 0,
+        "resolved_by": "",
+        "chat_id": "oc_ops",
+        "group": "Ops",
+        "who": "Colleague",
+        "at": NOW,
+        "link": OPS_LINK + "&position=42",
+        "note": "",
+        "label": "mentioned you",
+        "forwarded": 0,
+        "bot_message": "om_sent_9",
+        "bot_at": NOW + MINUTE,
+        "request": "",
+    }
+    assert result.tracked == ["om_a"]
+    assert shown.splitlines()[:3] == [
+        "1 ongoing (1 mention, 0 threads, 0 added), 0 resolved in 30 days",
+        "This run tracked 1 and resolved 0; posted no daily list (not a list day)",
+        "2025-12-06 13:46  mention  Ops  Colleague  mentioned you  " + OPS_LINK + "&position=42",
+    ]
+    world.now += MINUTE
+    again, _ = world.run(work=True)
+    assert (again.tracked, list(items())) == ([], ["om_a"])
+
+
+def test_the_owner_mentioning_themself_in_the_default_chat_is_tracked_and_others_there_are_not(
+    world: Any,
+) -> None:
+    begun(world)
+    alerted("om_self", found_at=world.now, chat_id="oc_private", group="Owner and bot", sender="Owner")
+    alerted("om_other", found_at=world.now, state="listed", chat_id="oc_private", group="Owner and bot")
+    world.run(work=True)
+    assert [(key, one.who, one.group) for key, one in items().items()] == [
+        ("om_self", "Owner", "Owner and bot")
+    ]
+
+
+def test_mentions_that_were_not_announced_or_were_found_before_tracking_began_are_not_tracked(
+    world: Any,
+) -> None:
+    alerted("om_early", found_at=NOW - MINUTE)
+    begun(world)
+    for state in ("listed", "left-out", "refused", "unreadable", "before", "summarising"):
+        alerted(f"om_{state}", found_at=world.now, state=state)
+    result, _ = world.run(work=True)
+    assert (result.tracked, items()) == ([], {})
+
+
+def test_a_mention_from_a_combined_alert_is_tracked_with_no_bot_message_and_no_reaction_is_read(
+    world: Any,
+) -> None:
+    begun(world)
+    alerted("om_a", found_at=world.now)
+    world.run(work=True)
+    assert (items()["om_a"].bot_message, items()["om_a"].bot_at) == ("", 0)
+    assert [path for _, path, _ in world.lark.calls if "reactions" in path] == []
+
+
+def test_a_mention_in_a_thread_is_kept_by_its_thread_and_one_in_a_tracked_thread_adds_nothing(
+    world: Any,
+) -> None:
+    begun(world)
+    world.lark.add(
+        fakes.inbox.mention("om_t1", thread_id="omt_1"), fakes.inbox.mention("om_t2", thread_id="omt_1")
+    )
+    alerted("om_t1", found_at=world.now, in_thread=True)
+    world.run(work=True)
+    saved = records.load()
+    saved.items["omt_1"].state, saved.items["omt_1"].resolved_at = "resolved", world.now
+    records.save(saved)
+    world.now += MINUTE
+    alerted("om_t2", found_at=world.now, in_thread=True)
+    result, _ = world.run(work=True)
+    assert result.tracked == []
+    assert [(key, one.state) for key, one in items().items()] == [("omt_1", "resolved")]
+
+
+def test_a_mention_whose_thread_lark_will_not_show_is_kept_by_its_own_id(world: Any) -> None:
+    begun(world)
+    world.lark.messages["om_t"] = fakes.inbox.refusal(230110, "message deleted")
+    alerted("om_t", found_at=world.now, in_thread=True)
+    result, _ = world.run(work=True)
+    assert result.tracked == ["om_t"]
+
+
+def test_a_thread_where_someone_else_posted_after_the_owner_becomes_a_thread_naming_the_last_sender(
+    world: Any,
+) -> None:
+    begun(world)
+    world.lark.add(fakes.said("om_mine", at=world.now - 30, thread_id="omt_1"))
+    world.run(work=True)
+    assert items() == {}
+    world.now += 15 * MINUTE
+    world.lark.add(fakes.said("om_theirs", at=world.now - 60, thread_id="omt_1", sender="ou_colleague"))
+    result, _ = world.run(work=True)
+    assert result.tracked == ["omt_1"]
+    assert items()["omt_1"].model_dump() == {
+        "kind": "thread",
+        "state": "ongoing",
+        "tracked_at": world.now,
+        "resolved_at": 0,
+        "resolved_by": "",
+        "chat_id": "oc_ops",
+        "group": "Ops",
+        "who": "Colleague",
+        "at": world.now - 60,
+        "link": OPS_LINK,
+        "note": "",
+        "label": "posted after you",
+        "forwarded": 0,
+        "bot_message": "",
+        "bot_at": 0,
+        "request": "",
+    }
+
+
+def test_a_bot_posting_after_the_owner_counts_too(world: Any) -> None:
+    begun(world)
+    world.lark.add(fakes.said("om_mine", at=world.now - 30, thread_id="omt_1"))
+    world.lark.add(fakes.said("om_bot", at=world.now - 10, thread_id="omt_1", sender="cli_other"))
+    world.run(work=True)
+    assert items()["omt_1"].who == "a bot"
+
+
+def test_a_thread_with_only_the_owners_posts_is_not_tracked_and_leaves_seven_days_after_the_last(
+    world: Any,
+) -> None:
+    begun(world)
+    world.lark.add(fakes.said("om_1", at=world.now - 30, thread_id="omt_1"))
+    world.run(work=True)
+    world.now += fakes.DAY
+    world.lark.add(fakes.said("om_2", at=world.now - 30, thread_id="omt_1"))
+    world.run(work=True)
+    assert (items(), list(records.load().candidates)) == ({}, ["omt_1"])
+    world.now += 7 * fakes.DAY
+    world.run(work=True)
+    assert records.load().candidates == {}
+
+
+def test_a_thread_is_read_at_most_once_in_fifteen_minutes_and_thirty_at_most_in_one_run(world: Any) -> None:
+    begun(world)
+    world.lark.add(
+        *(fakes.said(f"om_{n:02}", at=world.now - 60 + n, thread_id=f"omt_{n:02}") for n in range(35))
+    )
+    world.run(work=True)
+    assert len(fakes.threads_read(world)) == 30
+    world.now += 5 * MINUTE
+    world.run(work=True)
+    assert len(fakes.threads_read(world)) == 35
+    world.now += 5 * MINUTE
+    world.run(work=True)
+    assert len(fakes.threads_read(world)) == 35
+    world.now += 5 * MINUTE
+    world.run(work=True)
+    assert len(fakes.threads_read(world)) == 65
+
+
+def test_an_owner_message_outside_a_thread_or_from_before_tracking_began_adds_no_candidate(
+    world: Any,
+) -> None:
+    world.lark.add(fakes.said("om_early", at=NOW - 10, thread_id="omt_early"))
+    begun(world)
+    world.lark.add(fakes.said("om_plain", at=world.now - 10))
+    world.run(work=True)
+    assert (records.load().candidates, fakes.threads_read(world)) == ({}, [])
+
+
+def test_each_of_the_owners_messages_is_read_once_though_searches_overlap(world: Any) -> None:
+    begun(world)
+    world.lark.add(fakes.said("om_mine", at=world.now - 30))
+    for _ in range(3):
+        world.run(work=True)
+        world.now += 5 * MINUTE
+    assert fakes.inbox.reads(world).count("/im/v1/messages/om_mine") == 1
+
+
+def test_a_refused_search_for_the_owners_messages_leaves_a_note_and_mentions_are_still_tracked(
+    world: Any,
+) -> None:
+    begun(world)
+    world.lark.search = fakes.inbox.refusal(
+        99991672, "Access denied. One of the scopes is required: [search:message]"
+    )
+    alerted("om_a", found_at=world.now)
+    result, shown = world.run(work=True)
+    assert result.tracked == ["om_a"]
+    assert result.notes == [
+        "Lark refused the search for your own messages (Access denied. One of the scopes is required: "
+        "[search:message]); `shed lark-app-access --user` shows what the sign-in can read"
+    ]
+    assert shown.splitlines()[-1] == "Note: " + result.notes[0]
+
+
+def test_a_newer_post_of_the_owners_that_the_search_has_not_reached_is_not_taken_for_someone_elses(
+    world: Any,
+) -> None:
+    begun(world)
+    world.lark.add(fakes.said("om_mine", at=world.now - 30, thread_id="omt_1"))
+    world.lark.history["omt_1"] = [fakes.said("om_mine_later", at=world.now - 5, thread_id="omt_1")]
+    world.run(work=True)
+    assert (items(), records.load().candidates["omt_1"].owner_at) == ({}, world.now - 5)
+
+
+def test_the_owners_done_reaction_on_the_bots_message_resolves_it_and_anyone_elses_does_not(
+    world: Any,
+) -> None:
+    begun(world)
+    alerted("om_a", found_at=world.now, alert_id="om_alert_a")
+    alerted("om_b", found_at=world.now, alert_id="om_alert_b")
+    world.run(work=True)
+    world.lark.reactions = {
+        "om_alert_a": [("DONE", "ou_owner")],
+        "om_alert_b": [("DONE", "ou_colleague"), ("THUMBSUP", "ou_owner")],
+    }
+    world.now += 5 * MINUTE
+    result, shown = world.run(work=True)
+    assert result.resolved == ["om_a"]
+    assert [(key, one.state, one.resolved_at, one.resolved_by) for key, one in items().items()] == [
+        ("om_a", "resolved", world.now, "reaction"),
+        ("om_b", "ongoing", 0, ""),
+    ]
+    assert shown.splitlines()[1] == "This run tracked 0 and resolved 1; posted no daily list (not a list day)"
+    asked = [params for _, path, params in world.lark.calls if path.endswith("/reactions")][-1]
+    assert asked == {"reaction_type": "DONE", "user_id_type": "open_id", "page_size": 50}
+
+
+def test_a_resolved_one_stays_resolved_and_its_reactions_are_not_read_again(world: Any) -> None:
+    begun(world)
+    alerted("om_a", found_at=world.now, alert_id="om_alert_a")
+    world.lark.reactions = {"om_alert_a": [("DONE", "ou_owner")]}
+    world.run(work=True)
+    world.lark.reactions = {}
+    world.now += 5 * MINUTE
+    world.run(work=True)
+    assert (items()["om_a"].state, fakes.reactions_read(world)) == ("resolved", ["om_alert_a"])
+
+
+def test_reactions_are_read_on_the_fifty_newest_bot_messages_only(world: Any) -> None:
+    fakes.plant(
+        **{
+            f"om_{n:02}": fakes.item(bot_message=f"om_alert_{n:02}", bot_at=NOW - n * MINUTE)
+            for n in range(60)
+        }
+    )
+    world.run(work=True)
+    assert fakes.reactions_read(world) == [f"om_alert_{n:02}" for n in range(50)]
+
+
+def test_a_bot_message_over_seven_days_old_is_not_read_for_reactions(world: Any) -> None:
+    week = 7 * fakes.DAY
+    fakes.plant(
+        om_old=fakes.item(bot_message="om_alert_old", bot_at=NOW - week - 1),
+        om_week=fakes.item(bot_message="om_alert_week", bot_at=NOW - week),
+    )
+    world.run(work=True)
+    assert fakes.reactions_read(world) == ["om_alert_week"]
+
+
+def test_a_refused_reaction_read_leaves_one_note_and_the_others_are_still_read(world: Any) -> None:
+    fakes.plant(
+        om_a=fakes.item(bot_message="om_alert_a", bot_at=NOW - MINUTE),
+        om_b=fakes.item(bot_message="om_alert_b", bot_at=NOW - 2 * MINUTE),
+        om_c=fakes.item(bot_message="om_alert_c", bot_at=NOW - 3 * MINUTE),
+    )
+    gone = fakes.inbox.refusal(230110, "Action unavailable as the message has been deleted")
+    world.lark.reactions = {"om_alert_a": gone, "om_alert_b": gone, "om_alert_c": [("DONE", "ou_owner")]}
+    result, _ = world.run(work=True)
+    assert result.resolved == ["om_c"]
+    assert result.notes == [
+        "Lark would not show the reactions on 2 of the personal bot's messages "
+        "(Action unavailable as the message has been deleted)"
+    ]

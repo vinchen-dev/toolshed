@@ -4,6 +4,7 @@ the default chat, the next one is started, and the owner is told what they are o
 from __future__ import annotations
 
 import importlib
+import re
 import shutil
 import uuid
 from collections.abc import Callable
@@ -25,6 +26,8 @@ REQUEST_PROMPT = "The owner's request is in the file {path}. Read it first, then
 NOT_FOUND = "Claude Code was not found on the path or in its usual install places, so no session can start"
 GONE_WHEN_TOLD = ("findings", "refused")
 """The messages after which a request is done with its files."""
+TRACK = re.compile(r"^track\b", re.IGNORECASE)
+"""A request whose words begin with this asks lark-track to track a message, not for an investigation."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +46,11 @@ class Settings:
 def sign_in_module() -> Any:
     """The module beside lark-login that holds the owner's Lark sign-in and writes owner-only files."""
     return importlib.import_module(f"{load_tool_module('lark-login').__package__}.session")
+
+
+def tracker() -> Any:
+    """lark-track's handover, which keeps the messages the owner asks to track."""
+    return importlib.import_module(f"{load_tool_module('lark-track').__package__}.handover")
 
 
 def bot_id(creds: dict[str, str]) -> str:
@@ -109,6 +117,10 @@ class Work:
         self.runner = runner
         self.at_now = settings.at_now
         self.posted = 0
+        self.chat_id = ""
+        self.names: Any = None
+        self.bot_ids: frozenset[str] = frozenset()
+        """Group and sender names, asked of Lark only for a track request that needs them."""
 
     def advance(self) -> None:
         """See how the session at work is doing: it answered, ended without an answer, or ran out of time."""
@@ -137,8 +149,14 @@ class Work:
         client = make_client(self.creds["LARK_APP_ID"], self.creds["LARK_APP_SECRET"])
         try:
             chat = chats.Chat(client, sign_in.lark_client().LarkError, chat_id)
+            self.chat_id = chat_id
+            self.names = chats.reading().Names(
+                chats.reading().Reader(client, sign_in.lark_client().LarkError)
+            )
             with chats.reading().reported("the default chat", "the read of the default chat"):
                 self._take(chat, owner.open_id)
+            for note in self.names.notes:
+                self.ctx.log(f"# {note}")
         finally:
             client.close()
 
@@ -153,7 +171,7 @@ class Work:
         newest = chat.newest()
         record = self.record
         record.stopped_said = False
-        bot_ids = self._bot_ids(newest, owner_id)
+        bot_ids = self.bot_ids = self._bot_ids(newest, owner_id)
         made = [one for one in newest if one.sender_id == owner_id and one.mentioned_ids & bot_ids]
         for one in made:
             waits = record.entries.get(one.message_id)
@@ -185,6 +203,9 @@ class Work:
             entry.state = "too-old"
             return entry
         said = material.words(request, bot_ids)
+        if TRACK.match(said):
+            before = material.earlier(request, newest, live, owner_id)
+            return self._track(entry, request, said, self._target(request, said, before, chat, owner_id))
         pieces = material.gather(request, newest, live, owner_id, chat)
         kept = material.fitting(pieces)
         readable = sum(1 for piece in kept if not piece.missing)
@@ -205,6 +226,73 @@ class Work:
             raise ToolError(f"Could not write the request's files in {home.path} ({why})") from exc
         entry.state, entry.words, entry.material = "waiting", bool(said), readable
         return entry
+
+    def _track(self, entry: records.Entry, request: Any, said: str, target: Any) -> records.Entry:
+        """Hand a track request over to lark-track, with the owner's words after "track" as its note."""
+        note = " ".join(material.unlinked(TRACK.sub("", said, count=1)).split())
+        outcome, key = tracker().take(request.message_id, target, note, self.at_now)
+        entry.tracked, entry.words = key, bool(note)
+        if outcome == "added":
+            entry.state = "tracked"
+        elif outcome == "already":
+            entry.state, entry.why = "tracked", f"already:{tracker().shown(key)[1]}"
+        else:
+            entry.state, entry.why = "untracked", outcome
+        return entry
+
+    def _target(self, request: Any, said: str, before: list[Any], chat: chats.Chat, owner_id: str) -> Any:
+        """What a track request points at: the message it replies to, else the link in it, else what the
+        owner sent before it; None when there is nothing."""
+        handover, link = tracker(), chats.inbox("alerts").link
+        if request.parent_id:
+            try:
+                found = chat.opened(request.parent_id)
+            except chats.reading().Refused:
+                found = []
+            first = found[0] if found else None
+            return handover.Target(
+                key=request.parent_id,
+                label="replied message",
+                link=link(first.chat_id or self.chat_id, first.position) if first else link(self.chat_id),
+                at=first.at if first else request.at,
+                bot=bool(first and first.sender_id in self.bot_ids),
+                **self._where(first, owner_id),
+            )
+        linked = material.LINK.search(said)
+        if linked:
+            return handover.Target(
+                key=request.message_id, label="message link", link=linked[0], at=request.at
+            )
+        if not before:
+            return None
+        first, count = before[0], len(before)
+        read = self._forwarded(chat, first.message_id) or first
+        return handover.Target(
+            key=first.message_id,
+            label="forwarded message" if count == 1 else f"{count} forwarded messages",
+            link=link(self.chat_id, first.position),
+            at=read.at,
+            forwarded=count,
+            **self._where(read, owner_id),
+        )
+
+    def _forwarded(self, chat: chats.Chat, message_id: str) -> Any:
+        """A forward read back by its id, a merged one as its first message; None when Lark hides it."""
+        try:
+            found = chat.opened(message_id)
+        except chats.reading().Refused:
+            return None
+        if len(found) > 1 and found[0].kind == material.MERGED:
+            return found[1]
+        return found[0] if found else None
+
+    def _where(self, message: Any, owner_id: str) -> dict[str, str]:
+        """The group and sender of a tracked message, named only when not the default chat and the owner."""
+        if message is None:
+            return {}
+        group = self.names.group(message.chat_id) if message.chat_id not in ("", self.chat_id) else ""
+        who = self.names.sender(message) if message.sender_id != owner_id else ""
+        return {"group": group, "who": who}
 
     def begin(self) -> None:
         """Start the oldest waiting request that can be started, when no session is at work."""
@@ -253,6 +341,8 @@ class Work:
             sent = self._send(owed, entry, self._message(owed, message_id, entry, behind))
             if owed == "investigating":
                 entry.card = sent
+            if owed == "tracked" and not entry.why:
+                tracker().confirmed(message_id, sent, self.at_now)
             entry.told.append(owed)
             if owed in GONE_WHEN_TOLD:
                 shutil.rmtree(records.home(message_id).path, ignore_errors=True)
@@ -282,6 +372,10 @@ class Work:
             except OSError:
                 title = "Findings"
             return {"title": title, **posts.findings(sessions.answer(home).text, entry, self.folder)}
+        if owed in ("tracked", "untracked"):
+            shown = tracker().shown(entry.tracked)[0] if entry.tracked else ""
+            title, text = posts.tracking(entry, shown or "a message")
+            return {"title": title, "text": text}
         title, text = posts.about(
             owed,
             entry,

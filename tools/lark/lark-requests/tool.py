@@ -279,5 +279,5 @@ TOOL = Tool(
     run=run,
     render=render,
     examples=("shed lark-requests", "shed lark-requests --check", "shed lark-requests --work --minutes 30"),
-    version="0.1.0",
+    version="0.2.0",
 )

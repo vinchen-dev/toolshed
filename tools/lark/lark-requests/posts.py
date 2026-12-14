@@ -25,6 +25,24 @@ LINK_ONLY = (
     "Forward the message to this chat instead, then mention me."
 )
 AGAIN = "To try again, make the request again: forward the message here and mention me."
+TRACKING = (
+    "It stays on your tracked list until you resolve it. Give this message a Done reaction (✅) when it is "
+    "resolved, or press Resolve on the Tracked tab of the dashboard's "
+    "Lark messages page."
+)
+ALREADY = "It is {state} on the Tracked tab of the dashboard's Lark messages page; nothing new was added."
+NOTHING_TO_TRACK = (
+    "Mention me with track and a message link, reply to a message with it, or forward the messages here "
+    "first and then send it."
+)
+OWN = (
+    "That is one of my own messages. The mentions I alert you to are tracked by themselves, within five "
+    "minutes; to track another message, reply to that message itself."
+)
+NOT_TRACKING = (
+    "The lark-track job has not run on this machine yet, so nothing was tracked. Send it again once the "
+    "job has run."
+)
 
 
 def clock(at: int) -> str:
@@ -36,12 +54,29 @@ def _count(number: int, noun: str) -> str:
     return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
 
 
+def _title(title: str) -> str:
+    """A title cut to what lark-send takes."""
+    cap = load_tool_module("lark-send").TITLE_CAP
+    return title if len(title) <= cap else title[: cap - 1] + "…"
+
+
 def findings_title(said: str) -> str:
     """The title of a request's findings: the first of the owner's words, when there are any."""
     first = said.splitlines()[0] if said else "forwarded message"
-    cap = load_tool_module("lark-send").TITLE_CAP
-    title = f"Findings: {first}"
-    return title if len(title) <= cap else title[: cap - 1] + "…"
+    return _title(f"Findings: {first}")
+
+
+def tracking(entry: records.Entry, label: str) -> tuple[str, str]:
+    """(title, text) of what became of a track request; `label` is what lark-track shows of the message."""
+    if entry.state == "untracked":
+        if entry.why == "not-running":
+            return "Tracking is not running", NOT_TRACKING
+        if entry.why == "own":
+            return "Nothing new to track", OWN
+        return "Nothing to track", NOTHING_TO_TRACK
+    if entry.why.startswith("already:"):
+        return _title(f"Already tracked: {label}"), ALREADY.format(state=entry.why.partition(":")[2])
+    return _title(f"Tracking: {label}"), TRACKING
 
 
 def resume(folder: Path, session_id: str) -> str:

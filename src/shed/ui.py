@@ -16,6 +16,7 @@ import time
 import webbrowser
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -163,6 +164,13 @@ h2 { font-size: 14px; font-weight: 600; letter-spacing: -.005em; margin: var(--s
 h2 small { font-size: 12.5px; font-weight: 400; color: var(--muted); margin-left: var(--s1); }
 h3 { font-size: 13px; font-weight: 600; margin: var(--s4) 0 var(--s1); }
 h4 { font-size: 12.5px; font-weight: 600; margin: var(--s3) 0 var(--s1); color: var(--muted); }
+.tabs { display: flex; flex-wrap: wrap; gap: var(--s1); margin: var(--s2) 0 var(--s3); border-bottom: 1px solid var(--line); }
+.tabs a { display: inline-flex; align-items: center; gap: 6px; padding: var(--s2) var(--s3); margin-bottom: -1px; color: var(--muted);
+          font-weight: 500; text-decoration: none; border-bottom: 2px solid transparent; transition: color .15s, border-color .15s; }
+.tabs a:hover { color: var(--text); }
+.tabs a[aria-current] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+.tabs .badge { padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2);
+               font-size: 11.5px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 small, .muted { color: var(--muted); font-weight: normal; }
 a { color: inherit; } main a { text-decoration-color: var(--line-strong); text-underline-offset: 3px; transition: text-decoration-color .15s; }
 main a:hover { text-decoration-color: currentColor; }
@@ -589,11 +597,18 @@ def page(
     pages: Mapping[str, str] | None = None,
     strip: str = "",
     stamp: str = "",
+    current: str = "",
 ) -> str:
-    """One whole page. ``stamp`` marks which recorded runs it shows, so its script can tell when to refresh."""
+    """One whole page. ``stamp`` marks which recorded runs it shows, so its script can tell when to refresh.
+
+    ``current`` is the tool whose nav link is marked here, for a tab whose address is not the link's.
+    """
     sched = pill("ok", "scheduler on") if scheduler else pill("off", "scheduler off")
     links = "".join(f'<a href="/view/{esc(job)}">{esc(label)}</a>' for job, label in (views or {}).items())
-    links += "".join(f'<a href="/page/{esc(tool)}">{esc(label)}</a>' for tool, label in (pages or {}).items())
+    links += "".join(
+        f'<a href="/page/{esc(tool)}"{' aria-current="page"' if tool == current else ""}>{esc(label)}</a>'
+        for tool, label in (pages or {}).items()
+    )
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
@@ -879,12 +894,69 @@ FORWARDED_HEADERS = (
 )
 
 
-def tool_page(tool: str, tools_dir: Path) -> tuple[str, PageFn, SubmitFn] | None:
-    """(title, page, submit) from tools/<tool>/page.py: a page of the tool's own that can save a setting."""
+@dataclass(frozen=True)
+class ToolPage:
+    """A tool's page.py. With `TAB_OF` it shows as a tab of that tool's page; `TAB` labels the parent's own tab."""
+
+    title: str
+    render: PageFn
+    submit: SubmitFn
+    tab_of: str = ""
+    tab: str = ""
+    subtitle: str = ""
+    badge: Callable[[], str] | None = None
+
+    @property
+    def tabbed(self) -> bool:
+        """Whether it takes part in tabs, so its h1 is the dashboard's to write."""
+        return bool(self.tab_of or self.tab)
+
+    @property
+    def label(self) -> str:
+        return self.tab or self.title
+
+
+def tool_page(tool: str, tools_dir: Path) -> ToolPage | None:
+    """tools/<tool>/page.py: a page of the tool's own that can save a setting, or a tab of another's page."""
     found = load_tool_part(tool, "page", tools_dir)
     if found is None:
         return None
-    return str(getattr(found, "TITLE", tool)), cast(PageFn, found.page), cast(SubmitFn, found.submit)
+    return ToolPage(
+        title=str(getattr(found, "TITLE", tool)),
+        render=cast(PageFn, found.page),
+        submit=cast(SubmitFn, found.submit),
+        tab_of=str(getattr(found, "TAB_OF", "")),
+        tab=str(getattr(found, "TAB", "")),
+        subtitle=str(getattr(found, "SUBTITLE", "")),
+        badge=cast("Callable[[], str] | None", getattr(found, "badge", None)),
+    )
+
+
+def tab_groups(pages: Mapping[str, ToolPage]) -> dict[str, list[str]]:
+    """Parent tool -> its tabs in order: the pages naming it in TAB_OF, by tool name, then its own last.
+
+    Only one level: a page whose parent is itself a tab, or is absent, stands alone.
+    """
+    groups: dict[str, list[str]] = {}
+    for tool, one in sorted(pages.items()):
+        parent = pages.get(one.tab_of)
+        if parent is not None and one.tab_of != tool and not parent.tab_of:
+            groups.setdefault(one.tab_of, []).append(tool)
+    return {parent: [*children, parent] for parent, children in groups.items()}
+
+
+def tab_head(lead: ToolPage, tabs: Sequence[tuple[str, str, str]], here: str) -> str:
+    """The h1 of a page that takes part in tabs, then its tabs as (tool, label, badge) when there are any."""
+    small = f" <small>{esc(lead.subtitle)}</small>" if lead.subtitle else ""
+    head = f"<h1>{esc(lead.title)}{small}</h1>"
+    if not tabs:
+        return head
+    links = "".join(
+        f'<a href="/page/{esc(tool)}"{' aria-current="page"' if tool == here else ""}>{esc(label)}'
+        f"{f' <span class="badge">{esc(badge)}</span>' if badge else ''}</a>"
+        for tool, label, badge in tabs
+    )
+    return f'{head}\n<div class="tabs" role="navigation" aria-label="{esc(lead.title)}">{links}</div>'
 
 
 def local_request(headers: Mapping[str, str], peer: str, port: int, *, post: bool) -> bool:
@@ -1300,7 +1372,7 @@ class UIServer(ThreadingHTTPServer):
         self.notices: dict[str, str] = {}
         self.running: set[str] = set()
         self._views: dict[str, tuple[str, ViewFn] | None] = {}
-        self._pages: dict[str, tuple[str, PageFn, SubmitFn] | None] = {}
+        self._pages: dict[str, ToolPage | None] = {}
         self._rechecks: dict[str, RecheckFn | None] = {}
         self.page_notices: dict[str, tuple[str, bool]] = {}  # tool -> (text, is an error), shown once
         self._stop = threading.Event()
@@ -1330,19 +1402,52 @@ class UIServer(ThreadingHTTPServer):
         dupes = {title for title, n in Counter(found.values()).items() if n > 1}
         return {job: f"{title} ({job})" if title in dupes else title for job, title in found.items()}
 
-    def page_for(self, tool: str) -> tuple[str, PageFn, SubmitFn] | None:
+    def page_for(self, tool: str) -> ToolPage | None:
         if tool not in self._pages:
             self._pages[tool] = tool_page(tool, self.tools_dir)
         return self._pages[tool]
 
-    def pages(self) -> dict[str, str]:
-        """Tool name -> page title for every switched-on tool whose folder holds a page.py."""
+    def tool_pages(self) -> dict[str, ToolPage]:
+        """Every switched-on tool whose folder holds a page.py, by tool name."""
         off = off_tools(self.tools_dir)
         return {
-            tool: found[0]
+            tool: found
             for tool, folder in sorted(tool_dirs(self.tools_dir).items())
             if tool not in off and (folder / "page.py").is_file() and (found := self.page_for(tool))
         }
+
+    def pages(self) -> dict[str, str]:
+        """Tool name -> nav label: a page's title, or for a page with tabs its title linked to its first tab."""
+        found = self.tool_pages()
+        groups = tab_groups(found)
+        tabs = {tool for group in groups.values() for tool in group[:-1]}
+        return {
+            (groups[tool][0] if tool in groups else tool): one.title
+            for tool, one in found.items()
+            if tool not in tabs
+        }
+
+    def tab_head(self, tool: str, one: ToolPage) -> tuple[str, str, str]:
+        """(h1 and tabs, document title, nav link to mark) of a tool's page; ('', its title, '') without tabs."""
+        if not one.tabbed:
+            return "", one.title, ""
+        found = self.tool_pages()
+        groups = tab_groups(found)
+        parent = one.tab_of if tool in groups.get(one.tab_of, ()) else tool
+        tabs = groups.get(parent, [])
+        lead = found[parent] if tabs else one
+        shown = [(name, found[name].label, self._badge(found[name])) for name in tabs]
+        return tab_head(lead, shown, tool), lead.title, tabs[0] if tabs else ""
+
+    @staticmethod
+    def _badge(one: ToolPage) -> str:
+        """The count beside a tab's label; one the tool cannot read is left out rather than failing the page."""
+        if one.badge is None:
+            return ""
+        try:
+            return one.badge()
+        except ToolError:
+            return ""
 
     def run_jobs(self, *, force: bool = False, only: Sequence[str] = ()) -> list[RunRecord]:
         with cron_lock(self.lock_file):
@@ -1487,8 +1592,9 @@ class Handler(BaseHTTPRequestHandler):
         *,
         frame: bool = True,
         strip: str | None = None,
+        current: str = "",
     ) -> None:
-        """One page; ``strip`` replaces the jobs' health strip under the nav."""
+        """One page; ``strip`` replaces the jobs' health strip under the nav, ``current`` marks a tool page's link."""
         chrome = self._chrome(health=strip is None)
         if strip is not None:
             chrome["strip"] = strip
@@ -1500,6 +1606,7 @@ class Handler(BaseHTTPRequestHandler):
                 scheduler=self.ui.schedule,
                 refresh_s=refresh_s,
                 stamp=self.ui.store.stamp(),
+                current=current,
                 **chrome,
             ),
             status=status,
@@ -1810,11 +1917,11 @@ class Handler(BaseHTTPRequestHandler):
         found = self.ui.page_for(tool)
         if found is None:
             return self._not_found(f"{tool} has no page")
-        title, render, _ = found
+        head, title, current = self.ui.tab_head(tool, found)
         text, failed = self.ui.page_notices.pop(tool, ("", False))
         notice = f'<p class="{"error" if failed else "summary"}">{esc(text)}</p>' if text else ""
         # A framed page could be clicked through by another site, and that click would carry our Origin.
-        self._page(title, notice + render(query), frame=False)
+        self._page(title, head + notice + found.render(query), frame=False, current=current)
 
     def _tool_page_save(self, tool: str) -> None:
         """Hand a form to the tool's submit(); its answer, or its ToolError, becomes the page's notice."""
@@ -1831,7 +1938,7 @@ class Handler(BaseHTTPRequestHandler):
             too_large = "<h1>Too large</h1><p>That form is too large.</p>"
             return self._page("too large", too_large, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE, frame=False)
         try:
-            self.ui.page_notices[tool] = (found[2](self._form()), False)
+            self.ui.page_notices[tool] = (found.submit(self._form()), False)
         except ToolError as exc:
             self.ui.page_notices[tool] = (str(exc), True)
         self.send_response(HTTPStatus.SEE_OTHER)

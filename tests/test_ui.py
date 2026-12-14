@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -555,6 +556,90 @@ def test_a_tool_with_a_page_gets_a_nav_link_and_its_own_route(server: UIServer, 
     assert '<a href="/page/echo-x">Echo settings</a>' in body
     assert '<a href="/page/echo-x">Echo settings</a>' in get(f"{base}/")[1]  # nav link on every page
     assert get(f"{base}/page/nope")[0] == 404
+
+
+PARENT_PAGE = (
+    "TITLE = 'Echo hub'\nTAB = 'Settings'\nSUBTITLE = 'all things echo'\n"
+    "def page(query):\n    return '<p>parent body</p>'\n"
+    "def submit(form):\n    return 'saved on the parent'\n"
+)
+
+
+def tab_module(title: str, tab_of: str, badge: str = "") -> str:
+    """A page.py shown as a tab of `tab_of`'s page; its badge() raises a ToolError when `badge` is "raise"."""
+    count = "    raise ToolError('the record is broken')\n" if badge == "raise" else f"    return {badge!r}\n"
+    return (
+        "from shed import ToolError\n"
+        f"TITLE = {title!r}\nTAB_OF = {tab_of!r}\n"
+        f"def page(query):\n    return '<p>{title} body</p>'\n"
+        f"def submit(form):\n    return 'saved on {title}'\n"
+        f"def badge():\n{count}"
+    )
+
+
+def between(text: str, start: str, end: str) -> str:
+    """The part of `text` from `start` up to the first `end` after it."""
+    begin = text.index(start)
+    return text[begin : text.index(end, begin)]
+
+
+@pytest.fixture
+def tabbed(server: UIServer, tmp_path: Path, feature_tree: Tree) -> str:
+    """echo-x's page with zeta-x's and alpha-x's as its tabs; alpha-x counts 7 and zeta-x's count fails."""
+    tools = tmp_path / "tools"
+    feature_tree(tools, "kit", "zeta-x", "alpha-x")
+    (tools / "kit" / "echo-x" / "page.py").write_text(PARENT_PAGE)
+    (tools / "kit" / "zeta-x" / "page.py").write_text(tab_module("Zeta", "echo-x", badge="raise"))
+    (tools / "kit" / "alpha-x" / "page.py").write_text(tab_module("Alpha", "echo-x", badge="7"))
+    server._pages.clear()
+    return server.url()
+
+
+def test_pages_that_name_another_in_tab_of_are_its_tabs_under_one_nav_link(tabbed: str) -> None:
+    for here, body_text in (("echo-x", "parent body"), ("zeta-x", "Zeta body"), ("alpha-x", "Alpha body")):
+        body = get(f"{tabbed}/page/{here}")[1]
+        nav = between(body, "<nav>", "</nav>")
+        assert '<a href="/page/alpha-x" aria-current="page">Echo hub</a>' in nav
+        assert "/page/zeta-x" not in nav and "/page/echo-x" not in nav
+        assert "<title>Echo hub - tool-shed</title>" in body
+        assert "<h1>Echo hub <small>all things echo</small></h1>" in body
+        tabs = between(body, '<div class="tabs"', "</div>")
+        assert re.findall(r'href="/page/([a-z-]+)"', tabs) == ["alpha-x", "zeta-x", "echo-x"]
+        assert re.findall(r'href="/page/([a-z-]+)" aria-current="page"', tabs) == [here]
+        assert f"<p>{body_text}</p>" in body
+    assert '>Alpha <span class="badge">7</span></a>' in tabs
+    assert ">Zeta</a>" in tabs and ">Settings</a>" in tabs  # a count that fails, and none at all
+    assert '<a href="/page/alpha-x">Echo hub</a>' in get(f"{tabbed}/")[1]
+
+
+def test_a_save_on_a_tab_lands_back_on_that_tab_with_its_notice_once_under_the_tabs(tabbed: str) -> None:
+    status, _, location = ask(f"{tabbed}/page/zeta-x", data={"value": "x"}, Origin=tabbed)
+    assert (status, location) == (303, "/page/zeta-x")
+    first = get(f"{tabbed}/page/zeta-x")[1]
+    notice = '<p class="summary">saved on Zeta</p>'
+    assert first.index('<div class="tabs"') < first.index(notice) < first.index("<p>Zeta body</p>")
+    assert notice not in get(f"{tabbed}/page/zeta-x")[1]
+
+
+def test_a_tab_whose_page_is_missing_or_switched_off_stands_alone(
+    server: UIServer, tmp_path: Path, feature_tree: Tree
+) -> None:
+    tools = tmp_path / "tools"
+    feature_tree(tools, "kit", "lone-x", "half-x")
+    feature_tree(tools, "spare", "off-x", starter=False)
+    (tools / "kit" / "echo-x" / "page.py").write_text(PAGE_MODULE)
+    (tools / "kit" / "lone-x" / "page.py").write_text(tab_module("Lone", "gone-x"))
+    (tools / "kit" / "half-x" / "page.py").write_text(tab_module("Half", "off-x"))
+    (tools / "spare" / "off-x" / "page.py").write_text(PARENT_PAGE)
+    server._pages.clear()
+    base = server.url()
+    nav = between(get(f"{base}/")[1], "<nav>", "</nav>")
+    assert re.findall(r'href="/page/([a-z-]+)"', nav) == ["echo-x", "half-x", "lone-x"]
+    for tool, title in (("lone-x", "Lone"), ("half-x", "Half")):
+        body = get(f"{base}/page/{tool}")[1]
+        assert f"<h1>{title}</h1>" in body and 'class="tabs"' not in body
+    plain = get(f"{base}/page/echo-x")[1]  # neither TAB_OF nor TAB: its own h1, nothing added
+    assert plain.count("<h1>") == 1 and "<h1>Echo settings</h1>" in plain and 'class="tabs"' not in plain
 
 
 def test_saving_on_a_tool_page_calls_the_tool_and_shows_its_notice_once(paged: tuple[str, Path]) -> None:

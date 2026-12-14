@@ -143,13 +143,18 @@ class Reader:
             raise Unreachable(type(exc).__name__) from exc
 
     def search(self, open_id: str, start: int, end: int) -> tuple[list[str], bool]:
-        """Ids of the group messages between two times that @ the owner, and whether every page was read.
+        """Ids of the group messages between two times that @ the owner, and whether every page was read."""
+        return self._search({"at_chatter_ids": [open_id]}, start, end)
 
-        Both ends are always sent: the real tenant ignores a start time that comes without an end time.
-        """
+    def sent(self, open_id: str, start: int, end: int) -> tuple[list[str], bool]:
+        """Ids of the group messages the owner sent between two times, and whether every page was read."""
+        return self._search({"from_ids": [open_id]}, start, end)
+
+    def _search(self, whose: dict[str, list[str]], start: int, end: int) -> tuple[list[str], bool]:
+        """Both ends are always sent: the real tenant ignores a start time that comes without an end time."""
         body = {
             "query": "",
-            "at_chatter_ids": [open_id],
+            **whose,
             "chat_type": "group_chat",
             "start_time": str(start),
             "end_time": str(end),
@@ -171,6 +176,17 @@ class Reader:
         if not found:
             raise Refused(0, f"GET {path} failed: code=0 msg={NO_MESSAGE}")
         return parse(found[0])
+
+    def thread(self, thread_id: str, count: int) -> list[Message]:
+        """A thread's newest messages, newest first."""
+        query = {
+            "container_id_type": "thread",
+            "container_id": thread_id,
+            "sort_type": "ByCreateTimeDesc",
+            "page_size": count,
+        }
+        found = [parse(item) for item in items(self.ask(lambda: self._client.get(MESSAGES, query)))]
+        return sorted(found, key=lambda one: one.at, reverse=True)
 
     def before(self, message: Message, count: int) -> list[Message]:
         """The messages that led to one, oldest first: those of its thread, or else those of its group."""

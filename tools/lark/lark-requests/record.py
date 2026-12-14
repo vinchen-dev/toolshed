@@ -28,9 +28,12 @@ State = Literal[
     "link-only",
     "refused",
     "too-old",
+    "tracked",
+    "untracked",
 ]
 """How far a request got: before, waiting and investigating come before its session ends, done, failed and
-stopped after it, and empty, link-only, refused and too-old never start one."""
+stopped after it, and empty, link-only, refused and too-old never start one. A track request never starts
+one either: it is tracked, or untracked when there was nothing to track or tracking is not running."""
 
 OWED: dict[State, str] = {
     "waiting": "waiting",
@@ -41,6 +44,8 @@ OWED: dict[State, str] = {
     "empty": "empty",
     "link-only": "link-only",
     "refused": "refused",
+    "tracked": "tracked",
+    "untracked": "untracked",
 }
 """The message the personal bot owes the owner for a request in each state."""
 
@@ -64,6 +69,8 @@ class Entry(BaseModel):
     """The id of the card that says its session is at work, which its findings then replace."""
     mention: bool = False
     """True when it is a mention of the owner handed over by the mention alerts, not the owner's own ask."""
+    tracked: str = ""
+    """The key, on lark-track's list, of the message a track request tracked or found already tracked."""
 
     def minutes(self) -> int | None:
         """How long its session ran, once it has ended; at least one."""

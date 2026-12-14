@@ -131,6 +131,7 @@ def test_the_page_shows_the_send_list_and_offers_the_other_fetched_chats(bot: Fa
     assert ">default</span>" in html and "on the send list" in html
     assert "Make default" not in html and ">Remove</button>" in html
     assert "To allow another chat, add the personal bot to it in Lark, then press Refresh." in html
+    assert "<h1" not in html  # the dashboard writes Lark messages' h1, above its tabs
 
 
 def test_the_refresh_form_is_never_inside_a_paragraph(bot: FakeBot) -> None:

@@ -424,9 +424,11 @@ class _Check:
     def _announce(self) -> None:
         send = load_tool("lark-send")
         unbuzzed: list[str] = []
+        last_id = [""]
 
         def sent(result: Any) -> None:
-            """Note, once per reason, an alert that was posted but not buzzed."""
+            """Keep the posted message's id, and note, once per reason, an alert that was not buzzed."""
+            last_id[0] = str(result.message_id or "")
             if self.params.buzz and not result.buzzed and result.note not in unbuzzed:
                 unbuzzed.append(result.note)
                 self.notes.append(f"A mention alert was posted without a buzz: {result.note}")
@@ -441,7 +443,10 @@ class _Check:
                     before = self.record.entries.get(alert.message_id)
                     if before is not None and before.state == "summarising":
                         shutil.rmtree(summaries.home(alert.message_id).path, ignore_errors=True)
-                    self.record.entries[alert.message_id] = _entry(alert, "announced", self.at_now)
+                    entry = _entry(alert, "announced", self.at_now)
+                    # Only an alert of its own lets a Done reaction on it mean this one mention.
+                    entry.alert_id = last_id[0] if len(batch) == 1 else ""
+                    self.record.entries[alert.message_id] = entry
                     self.found.remove(alert)
                 else:
                     told = records.Entry(found_at=self.at_now, state="unreadable", why=alert.reason)
