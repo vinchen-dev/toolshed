@@ -6,7 +6,7 @@ from typing import Any
 from shed.registry import load_tool_module
 
 fakes = importlib.import_module(f"{load_tool_module('lark-track').__package__}.fakes")
-NOW, MINUTE, DAY, OPS_LINK = fakes.NOW, fakes.MINUTE, fakes.DAY, fakes.OPS_LINK
+NOW, MINUTE, HOUR, DAY, OPS_LINK = fakes.NOW, fakes.MINUTE, fakes.HOUR, fakes.DAY, fakes.OPS_LINK
 alerted, begun, records = fakes.alerted, fakes.begun, fakes.records
 REPLY = {"thread_id": "omt_1", "root_id": "om_root", "message_position": "-3"}
 """A reply in thread omt_1 as Lark returns it (seen 2026-12-15): placed in the chat by its first message."""
@@ -51,12 +51,15 @@ def test_an_alerted_mention_becomes_one_ongoing_mention_with_where_who_when_its_
     assert (again.tracked, list(items())) == ([], ["om_a"])
 
 
+PRIVATE = {"chat_id": "oc_dm", "group": "Private chat", "direct": True}
+DM_LINK = "https://applink.larksuite.com/client/chat/open?openChatId=oc_dm"
+
+
 def test_an_alerted_run_of_private_messages_is_tracked_as_private_with_its_alert(world: Any) -> None:
     begun(world)
-    private = {"chat_id": "oc_dm", "group": "Private chat", "direct": True, "alert_id": "om_sent_4"}
-    alerted("om_dm", found_at=world.now, **private)
+    alerted("om_dm", found_at=world.now, alert_id="om_sent_4", **PRIVATE)
     result, shown = world.run(work=True)
-    tracked = items()["om_dm"]
+    tracked = items()["oc_dm"]
     assert (tracked.kind, tracked.group, tracked.who, tracked.label, tracked.bot_message) == (
         "direct",
         "Private chat",
@@ -64,11 +67,68 @@ def test_an_alerted_run_of_private_messages_is_tracked_as_private_with_its_alert
         "messaged you",
         "om_sent_4",
     )
-    assert (result.direct, result.mentions) == (1, 0)
+    assert (result.tracked, result.direct, result.mentions) == (["oc_dm"], 1, 0)
     assert (
         shown.splitlines()[0]
         == "1 ongoing (0 mentions, 1 private, 0 threads, 0 added), 0 resolved in 30 days"
     )
+
+
+def test_a_persons_later_alert_moves_their_one_item_and_a_combined_alert_keeps_its_done_message(
+    world: Any,
+) -> None:
+    begun(world)
+    alerted("om_dm1", found_at=world.now, alert_id="om_sent_4", **PRIVATE)
+    world.run(work=True)
+    world.now += HOUR
+    alerted("om_dm2", found_at=world.now, alert_id="om_sent_9", position="7", sender="Colleague B", **PRIVATE)
+    result, _ = world.run(work=True)
+    assert result.tracked == []
+    assert [
+        (key, one.state, one.at, one.who, one.link, one.bot_message, one.bot_at, one.tracked_at)
+        for key, one in items().items()
+    ] == [
+        (
+            "oc_dm",
+            "ongoing",
+            world.now - MINUTE,
+            "Colleague B",
+            DM_LINK + "&position=7",
+            "om_sent_9",
+            world.now,
+            NOW + MINUTE,
+        ),
+    ]
+    world.now += HOUR
+    alerted("om_dm3", found_at=world.now, **PRIVATE)
+    world.run(work=True)
+    assert (items()["oc_dm"].at, items()["oc_dm"].bot_message) == (world.now - MINUTE, "om_sent_9")
+
+
+def test_a_resolved_person_who_messages_again_is_reopened_and_the_old_done_does_not_resolve_it_again(
+    world: Any,
+) -> None:
+    begun(world)
+    alerted("om_dm1", found_at=world.now, alert_id="om_sent_4", **PRIVATE)
+    world.lark.reactions = {"om_sent_4": [("DONE", "ou_owner")]}
+    world.run(work=True)
+    assert items()["oc_dm"].state == "resolved"
+    world.now += HOUR
+    alerted("om_dm2", found_at=world.now, alert_id="om_sent_9", **PRIVATE)
+    result, shown = world.run(work=True)
+    reopened = items()["oc_dm"]
+    assert (result.tracked, result.resolved, list(items())) == (["oc_dm"], [], ["oc_dm"])
+    assert (reopened.state, reopened.resolved_at, reopened.resolved_by) == ("ongoing", 0, "")
+    assert (reopened.at, reopened.bot_message, reopened.tracked_at) == (
+        world.now - MINUTE,
+        "om_sent_9",
+        world.now,
+    )
+    assert shown.splitlines()[1].startswith("This run tracked 1 and resolved 0")
+    world.lark.reactions["om_sent_9"] = [("DONE", "ou_owner")]
+    world.now += MINUTE
+    result, _ = world.run(work=True)
+    assert (result.resolved, items()["oc_dm"].state) == (["oc_dm"], "resolved")
 
 
 def test_the_owner_mentioning_themself_in_the_default_chat_is_tracked_and_others_there_are_not(

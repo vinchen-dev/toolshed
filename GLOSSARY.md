@@ -113,7 +113,7 @@ The message the personal bot posts to the default chat with what an investigatio
 _Avoid_: report, answer (answered is a state of a mention), reply
 
 **Tracked message**:
-A conversation the owner is in, kept on their tracked list until they resolve it: a mention or private messages whose mention alert was posted, a thread where someone else posted after the owner, or a message the owner added with a track request.
+A conversation the owner is in, kept on their tracked list until they resolve it: a mention whose mention alert was posted, a person whose private messages got one (one item per person, reopened when they write again), a thread where someone else posted after the owner, or a message the owner added with a track request.
 _Avoid_: task, ticket, follow-up, bookmark
 
 **Track request**:

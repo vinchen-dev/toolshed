@@ -6,6 +6,12 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+### Changed
+
+- `lark-track`: private messages are one tracked item per person, keyed by the 1:1 chat. A later alert from
+  the same person moves that item to the new messages instead of adding another, and reopens it when you
+  had resolved it; a Done reaction on the newest alert is the one that resolves it.
+
 ## [0.13.2] - 2026-12-15
 
 ### Added

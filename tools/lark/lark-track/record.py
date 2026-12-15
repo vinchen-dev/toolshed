@@ -27,7 +27,8 @@ How = Literal["", "reaction", "dashboard"]
 
 
 class Item(BaseModel):
-    """One tracked message, keyed in the record by its thread, or else by its message id."""
+    """One tracked message, keyed in the record by its thread, by its 1:1 chat for one person's private
+    messages, or else by its message id."""
 
     kind: Kind
     state: State = "ongoing"

@@ -48,9 +48,42 @@ def _thread_of(reader: Any, message_id: str) -> str:
             return message_id
 
 
+def _tracked(entry: Any, link: str, at: int) -> records.Item:
+    """A new item for an announced mention, or for one person's private messages."""
+    return records.Item(
+        kind="direct" if entry.direct else "mention",
+        tracked_at=at,
+        chat_id=entry.chat_id,
+        group=entry.group,
+        who=entry.sender,
+        at=entry.at,
+        link=link,
+        label=MESSAGED if entry.direct else MENTIONED,
+        bot_message=entry.alert_id,
+        bot_at=entry.found_at if entry.alert_id else 0,
+    )
+
+
+def _private(record: records.Record, entry: Any, link: str, at: int) -> bool:
+    """Keep one item per person for private messages, keyed by the 1:1 chat; True when it joins the list.
+    A later alert moves the item to its messages, reopens it if resolved, and makes its own Done the one
+    that resolves it."""
+    item = record.items.get(entry.chat_id)
+    if item is None:
+        record.items[entry.chat_id] = _tracked(entry, link, at)
+        return True
+    reopened = item.state == "resolved"
+    item.who, item.at, item.link = entry.sender, entry.at, link
+    if entry.alert_id or reopened:
+        item.bot_message, item.bot_at = entry.alert_id, entry.found_at if entry.alert_id else 0
+    if reopened:
+        item.state, item.resolved_at, item.resolved_by, item.tracked_at = "ongoing", 0, "", at
+    return reopened
+
+
 def mentions(record: records.Record, reader: Any, at: int) -> list[str]:
-    """Track each mention, and each run of private messages, lark-inbox announced since tracking began,
-    once; a tracked one adds nothing."""
+    """Track each mention lark-inbox announced since tracking began, once, and each person whose private
+    messages it announced; a tracked mention adds nothing."""
     began = record.began or at
     link = inbox("alerts").link
     taken: list[str] = []
@@ -58,23 +91,17 @@ def mentions(record: records.Record, reader: Any, at: int) -> list[str]:
     for message_id, entry in entries:
         if entry.state != "announced" or entry.found_at < began or message_id in record.mentions_seen:
             continue
+        where = link(entry.chat_id, entry.position)
+        if entry.direct:
+            record.mentions_seen[message_id] = at
+            if _private(record, entry, where, at):
+                taken.append(entry.chat_id)
+            continue
         key = _thread_of(reader, message_id) if entry.in_thread else message_id
         record.mentions_seen[message_id] = at
-        if key in record.items:
-            continue
-        record.items[key] = records.Item(
-            kind="direct" if entry.direct else "mention",
-            tracked_at=at,
-            chat_id=entry.chat_id,
-            group=entry.group,
-            who=entry.sender,
-            at=entry.at,
-            link=link(entry.chat_id, entry.position),
-            label=MESSAGED if entry.direct else MENTIONED,
-            bot_message=entry.alert_id,
-            bot_at=entry.found_at if entry.alert_id else 0,
-        )
-        taken.append(key)
+        if key not in record.items:
+            record.items[key] = _tracked(entry, where, at)
+            taken.append(key)
     return taken
 
 
