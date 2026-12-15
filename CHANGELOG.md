@@ -6,6 +6,23 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-15
+
+### Changed
+
+- `meegle-todo`: an assignment alert sent on its own opens its work item from a View Details button, as a
+  mention alert does, instead of an "Open link" line. A combined alert still lists each link.
+- `lark-track`: on the Tracked tab, "Open in Lark" is a button like Resolve and Reopen, and opens the
+  conversation in a new tab instead of leaving the dashboard. A link styled as a button on the dashboard
+  now has a button's shadow and hover.
+
+### Fixed
+
+- `lark-track`, `lark-inbox`, `lark-requests`: a link to a reply inside a thread opens its group at the
+  thread's first message instead of only the group: a tracked thread, a mention alert's View Details and a
+  tracked reply. Lark places a thread's replies in the chat only through that first message, so the link
+  reads it once.
+
 ## [0.13.0] - 2026-12-14
 
 ### Added
