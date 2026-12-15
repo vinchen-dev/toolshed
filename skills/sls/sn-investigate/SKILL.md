@@ -15,7 +15,7 @@ An investigation here always reads both the logs and the code: the logs say what
 | finance-ai | `~/Desktop/Projects/new finance/finance-ai` | `finance-ai` | `finance-ai` (JSON lines with `msg` and a trace id) | has `graphify-out/` |
 | autorunner | `~/Desktop/Projects/PMS-Auto-Deposit` | `PMS-Auto-Deposit` | `pms-auto-deposit`, `pms-session-manager-bdo` | has `graphify-out/` |
 
-All three log to the same SLS logstores: `--env qat` and `--env prod`. If the user did not say which environment, ask; default to QAT only for "is it still happening" checks. Paths can move, so confirm the repo folder exists before relying on it.
+All three log to the same SLS logstores: `--env qat` and `--env prod`. PMS also has UAT: `--env uat` for `error-trace` and `proposal-logs`. If the user did not say which environment, ask; default to QAT only for "is it still happening" checks. Paths can move, so confirm the repo folder exists before relying on it.
 
 ## The order
 

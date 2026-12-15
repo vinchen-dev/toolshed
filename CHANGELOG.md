@@ -6,6 +6,38 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-15
+
+### Added
+
+- `lark-requests`: findings that rest on SLS logs end with an "Open the logs in SLS" button. The session
+  names the search its findings rest on, in an `SLS:` line holding the `console` link the tool returned;
+  only a link to a search in the SLS console becomes a button, and the line itself is not shown.
+- `sls-logs` 0.3.0: the result carries `console`, a link to the same search in the SLS console over the same
+  window (`SLS_CONSOLE` names another console's host).
+- `error-trace` 0.2.0: `--env uat` searches PMS's UAT logs (`platform-uat-aliyun-logs` /
+  `platform-pms-uat`). The result carries `console`, the same search in the SLS console, and the text
+  ends with it.
+- `proposal-logs` 0.2.0: `--env uat`.
+- `lark-inbox`: with `--notify`, private messages get a mention alert too, "Message from <name>": one alert
+  for one person's messages since you last wrote in that 1:1 chat, with up to the last ten, none once you
+  have answered there and none while that alert waits for your answer. A bot's private messages are left
+  out. Summaries, drafted replies, logs, investigations and the buzz work on them as on mentions. A plain
+  run still lists mentions only. Reading them needs `im:message.p2p_msg:get_as_user` on the personal bot;
+  without it the run says so in a note and the mention alerts go on.
+- `lark-track` 0.2.0: tracks the private messages `lark-inbox` alerted, as kind `direct` ("messaged you",
+  in "Private chat"); the result carries `direct`, the count of ongoing ones, and the counts line shows
+  "private".
+- `lark-login`: the sign-in also asks for `im:message.p2p_msg:get_as_user`. Enable it on the personal bot
+  and publish a version before signing in again, or the sign-in fails with error 20027.
+- `lark-requests`: an investigation handed over from private messages is named the investigation of "the
+  13:47 message" and takes "the messages and what was said before them".
+
+### Fixed
+
+- `lark-inbox`: a mention that asks for a UAT proposal's logs gets them from UAT. The mention's session
+  could name only QAT or PROD, so it read QAT, found no line and linked the QAT search.
+
 ## [0.13.1] - 2026-12-15
 
 ### Changed
@@ -539,12 +571,14 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 | Tool | Version | Since |
 |---|---|---|
 | api-call, git-context, log-watch, sls-csv, lark-approval, lark-attachments, lark-doc, lark-files | 0.1.0 | first version |
-| sls-logs | 0.2.0 | `--newest-first` (0.1.0 was the first version) |
+| sls-logs | 0.3.0 | `console` in the result (0.2.0 added `--newest-first`; 0.1.0 was the first version) |
 | bdo-incidents | 0.2.0 | session state in the result |
 | browser-fetch, social-search | 0.1.0 | first version |
 | product-search | 0.2.0 | no `shop` field (0.1.0 was the first version) |
 | lark-bitable, mongo-query, mongo-index-diff, redis-get, session-stats, transcript-digest, graph-query, deployed-version, branch-diff, version-stamp, npm-deps-check, meegle-search, meegle-item | 0.1.0 | first version |
-| error-trace, proposal-logs, meegle-todo | 0.1.0 | first version |
+| error-trace | 0.2.0 | `--env uat` and `console` in the result (0.1.0 was the first version) |
+| proposal-logs | 0.2.0 | `--env uat` (0.1.0 was the first version) |
+| meegle-todo | 0.1.0 | first version |
 | agent-watch | 0.2.0 | `started` on each session (0.1.0 was the first version) |
 | sls-login | 0.2.0 | `--minutes` at most 60 (0.1.0 was the first version) |
 | lark-app-access | 0.3.0 | the `user-read-message` and `user-members` probes under `--user` (0.2.0 added `--user`, `--group` and `--private-group`; 0.1.0 was the first version) |

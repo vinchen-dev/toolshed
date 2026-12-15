@@ -41,12 +41,16 @@ Acting in Lark as the owner after they have signed in, which sees every group th
 _Avoid_: personal access, login mode
 
 **Group**:
-A Lark chat with several members that the owner belongs to. A 1:1 chat is not a group and is outside what the message tools read.
+A Lark chat with several members that the owner belongs to. A 1:1 chat is not a group; the message tools read one only for its private messages.
 _Avoid_: channel, room, conversation
 
 **Mention**:
 A message in a group that names the owner directly with an @. A message that tags everyone (@all) is not a mention.
 _Avoid_: tag, ping, notification
+
+**Private message**:
+A message a person sends the owner in a 1:1 chat. One person's private messages since the owner last wrote in that chat get one mention alert, and none once the owner has answered there. A bot's private message gets none.
+_Avoid_: DM, PM, direct message, p2p message
 
 **Answered**:
 The state of a mention once the owner has posted after it, in the same thread or in the group when it is not in a thread, or has reacted to it with Done, Yes or No. Any other reaction leaves it pending.
@@ -89,7 +93,7 @@ A message the personal bot posts to the default chat because a scheduled job is 
 _Avoid_: notification, push, warning
 
 **Mention alert**:
-A message the personal bot posts to the default chat because the owner was mentioned, sent once per mention.
+A message the personal bot posts to the default chat because the owner was mentioned, sent once per mention, or because someone sent the owner private messages, sent once until the owner answers in that chat.
 _Avoid_: mention notification, ping, digest (a digest repeats and lists the pending mentions)
 
 **Request**:
@@ -109,7 +113,7 @@ The message the personal bot posts to the default chat with what an investigatio
 _Avoid_: report, answer (answered is a state of a mention), reply
 
 **Tracked message**:
-A conversation the owner is in, kept on their tracked list until they resolve it: a mention whose mention alert was posted, a thread where someone else posted after the owner, or a message the owner added with a track request.
+A conversation the owner is in, kept on their tracked list until they resolve it: a mention or private messages whose mention alert was posted, a thread where someone else posted after the owner, or a message the owner added with a track request.
 _Avoid_: task, ticket, follow-up, bookmark
 
 **Track request**:

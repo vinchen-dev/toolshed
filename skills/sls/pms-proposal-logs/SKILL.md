@@ -19,7 +19,7 @@ shed proposal-logs --help                                           # every flag
 ```
 
 - **The id.** Ids in the logs are all digits (`112088698876532`) or letters then digits (`TP1787720757926`). Use it exactly as given. When the user gives a player name or an amount instead, ask for the proposal id.
-- **`--env qat|prod`.** QAT is the default. If the user did not say which environment, ask; never answer a production question from QAT.
+- **`--env qat|uat|prod`.** QAT is the default; UAT is its own logstore, so a UAT proposal has no lines in QAT. If the user did not say which environment, ask; never answer a production question from QAT.
 - **The window.** The default looks back 30 days (`--hours 720`). For an older proposal raise `--hours` or pass `--start` and `--end` in Manila time.
 - **`--stage`.** A plain run shows the merchant traffic and only counts the rest. `--stage all` adds the lines around it: the request from FPMS, the choice of merchant, and the sync back to FPMS. Repeat the flag to pick several stages.
 - **`--raw`.** Shows each line as SLS stores it, with the scheduler's prefix or the API pod's JSON wrapper around it. A plain run shows the line the app wrote, with the proposal-id lead dropped and PMS's event lines in a short form, which is easier to read but not word for word. Use `--raw` when someone needs the actual log line, for example to quote it.
