@@ -8,12 +8,9 @@ is read from both ends, so its start and its latest state are always there.
 
 from __future__ import annotations
 
-import base64
-import os
 import re
 from collections import Counter
 from typing import Any, Literal
-from urllib.parse import urlencode
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -24,15 +21,13 @@ from shed.registry import load_tool, load_tool_module
 from . import lines as records
 from . import stages
 
-Env = Literal["qat", "prod"]
+Env = Literal["qat", "uat", "prod"]
 Shown = Literal["request", "query", "callback", "token", "other", "all"]
 # The shape PMS itself accepts as a log reference; anything else could not be quoted into a query.
 _ID_RE = re.compile(r"[\w.:-]{1,64}")
 _BREAK_RE = re.compile(r"\s*[\r\n\x00]+\s*")
 REQUESTS_MAX = 20
 ISSUES_MAX = 10
-CONSOLE = "sls.console.alibabacloud.com"
-"""The SLS console's host; `SLS_CONSOLE` in the environment names another site's."""
 LINK_MARGIN_S = 60
 
 
@@ -235,17 +230,9 @@ def _folded(found: list[records.Line], proposal: str, width: int, raw: bool) -> 
 def _console(env: Env, query: str, start: str, end: str, margin: int) -> str:
     """The SLS console's search for the query between two Manila times, widened by a margin of seconds."""
     project, logstore = _trace().ENVS[env]
-    endpoint = os.environ.get("SLS_ENDPOINT") or load_tool_module("sls-logs").DEFAULT_ENDPOINT
-    asked = {
-        "slsRegion": endpoint.split(".")[0],
-        "encode": "base64",
-        "queryString": base64.b64encode(query.encode()).decode(),
-        "queryTimeType": "99",
-        "startTime": int(parse_manila(start[:19]).timestamp()) - margin,
-        "endTime": int(parse_manila(end[:19]).timestamp()) + margin,
-    }
-    host = os.environ.get("SLS_CONSOLE") or CONSOLE
-    return f"https://{host}/lognext/project/{project}/logsearch/{logstore}?{urlencode(asked)}"
+    first = int(parse_manila(start[:19]).timestamp()) - margin
+    last = int(parse_manila(end[:19]).timestamp()) + margin
+    return load_tool_module("sls-logs").console(project, logstore, query, first, last)
 
 
 def _bounded(entries: list[Entry], rows: int) -> tuple[list[Entry], int]:
@@ -427,5 +414,5 @@ TOOL = Tool(
         "shed proposal-logs --proposal TP1787720757926 --env prod --stage query --hours 24",
         "shed proposal-logs --proposal 112088698876532 --stage all --width 1200 --json",
     ),
-    version="0.1.0",
+    version="0.2.0",
 )

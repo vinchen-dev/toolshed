@@ -205,6 +205,40 @@ def test_run_returns_lines_and_passes_the_query(client: FakeClient) -> None:
     assert call["end"] - call["start"] == 600
     assert TOOL.render is not None
     assert "[pms-session-manager-bdo] line 0" in TOOL.render(result)
+    assert result.console == module.console(
+        "platform-qat-aliyun-logs", "platform-pms-qat", call["query"], call["start"], call["end"]
+    )
+
+
+def test_the_console_link_opens_the_same_search_and_only_such_links_pass_as_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SLS_CONSOLE", raising=False)
+    monkeypatch.delenv("SLS_ENDPOINT", raising=False)
+    link = module.console(
+        "platform-uat-aliyun-logs", "platform-pms-uat", '"1024763567"', 1796000000, 1796000600
+    )
+    assert link == (
+        "https://sls.console.alibabacloud.com/lognext/project/platform-uat-aliyun-logs/logsearch/"
+        "platform-pms-uat?slsRegion=ap-southeast-1&encode=base64&queryString=IjEwMjQ3NjM1Njci&"
+        "queryTimeType=99&startTime=1796000000&endTime=1796000600"
+    )
+    assert module.is_console(link)
+    for other in (
+        link.replace("https://", "http://"),
+        link.replace("sls.console.alibabacloud.com", "sls.console.example.com"),
+        link + " ",
+        link + "&next=https://example.com/",
+        "https://sls.console.alibabacloud.com/lognext/project/p/logsearch/l",
+    ):
+        assert not module.is_console(other)
+    monkeypatch.setenv("SLS_CONSOLE", "sls.console.aliyun.com")
+    monkeypatch.setenv("SLS_ENDPOINT", "cn-hangzhou.log.aliyuncs.com")
+    moved = module.console("p", "l", "q", 1, 2)
+    assert moved.startswith(
+        "https://sls.console.aliyun.com/lognext/project/p/logsearch/l?slsRegion=cn-hangzhou&"
+    )
+    assert module.is_console(moved) and not module.is_console(link)
 
 
 def test_limit_truncates(client: FakeClient) -> None:

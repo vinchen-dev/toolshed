@@ -74,6 +74,7 @@ def result(lines: list[Any], truncated: bool = False) -> Any:
         count=len(lines),
         truncated=truncated,
         lines=lines,
+        console="",
     )
 
 

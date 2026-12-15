@@ -21,6 +21,9 @@ STACK = (
 )
 
 
+PULLED_LINK = "https://sls.console.alibabacloud.com/lognext/project/p/logsearch/l?queryString=cQ%3D%3D"
+
+
 def line(time: str, container: str, content: str) -> Any:
     return sls.LogLine(time=time, container=container, content=content)
 
@@ -35,6 +38,7 @@ def result(lines: list[Any], truncated: bool = False) -> Any:
         count=len(lines),
         truncated=truncated,
         lines=lines,
+        console=PULLED_LINK,
     )
 
 
@@ -118,6 +122,16 @@ def test_groups_an_error_into_a_timeline(monkeypatch: pytest.MonkeyPatch, tmp_pa
     assert "4 matches, first 2026-11-10 10:05:00, last 2026-11-11 08:02:00" in text
     assert "containers: pms-a x2, pms-b x1, finance-ai x1" in text
     assert "  2026-11-10 10:00  2" in text and "  x2  /app/server/src/handler/proposalHandler.js:212" in text
+    assert trace.console == PULLED_LINK and f"console: {PULLED_LINK}\n" in text
+
+
+def test_uat_searches_the_uat_logstore(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    stub = fake(monkeypatch, result([]))
+    TOOL.run(TOOL.input(match=["boom"], env="uat"), ctx(tmp_path))
+    assert (stub.calls[0]["project"], stub.calls[0]["logstore"]) == (
+        "platform-uat-aliyun-logs",
+        "platform-pms-uat",
+    )
 
 
 def test_matches_are_anded_inside_a_container(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -19,10 +19,11 @@ from shed import Tool, ToolContext, ToolError
 from shed.lib.manila import parse_manila
 from shed.registry import load_tool
 
-Env = Literal["qat", "prod"]
-# Same SLS project/logstore pairs as deployed-version; PMS, finance-ai and the autorunner all log here.
+Env = Literal["qat", "uat", "prod"]
+# QAT and PROD are deployed-version's pairs too; PMS, finance-ai and the autorunner all log there.
 ENVS: dict[Env, tuple[str, str]] = {
     "qat": ("platform-qat-aliyun-logs", "platform-pms-qat"),
+    "uat": ("platform-uat-aliyun-logs", "platform-pms-uat"),
     "prod": ("platform-prod-aliyun-logs", "platform-pms-prod"),
 }
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -113,6 +114,8 @@ class Trace(BaseModel):
     """Source files and lines named in stack traces, most frequent first; dependencies are left out."""
     context_container: str | None = None
     context: list[ContextLine] = []
+    console: str
+    """The same search in the SLS console, over the same window."""
     notes: list[str] = []
 
 
@@ -309,6 +312,7 @@ def run(params: Input, ctx: ToolContext) -> Trace:
         frames=[Named(name=name, count=count) for name, count in frames.most_common(10)],
         context_container=context_container,
         context=context,
+        console=pulled.console,
         notes=notes,
     )
 
@@ -337,6 +341,7 @@ def render(result: Trace) -> str:
     if result.context:
         out.append(f"around the latest occurrence ({result.context_container}):")
         out.extend(f"  {c.time}  {c.content}" for c in result.context)
+    out.append(f"console: {result.console}")
     out.extend(f"note: {note}" for note in result.notes)
     return "\n".join(out) + "\n"
 
@@ -358,5 +363,5 @@ TOOL = Tool(
         "shed error-trace --match 2955310f --env prod --container finance-ai --around 30",
         'shed error-trace --match "[BDO]" --match Timeout --container pms-auto-deposit --samples 5 --json',
     ),
-    version="0.1.0",
+    version="0.2.0",
 )

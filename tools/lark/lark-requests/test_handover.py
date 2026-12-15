@@ -86,6 +86,52 @@ def test_a_mention_handed_over_is_investigated_in_its_turn_and_a_card_shows_it_t
     assert (len(world.bot.posts), len(world.runner.started)) == (2, 1)
 
 
+def sls_button(link: str) -> dict[str, Any]:
+    text = {"tag": "plain_text", "content": "Open the logs in SLS"}
+    return {
+        "tag": "button",
+        "type": "default",
+        "text": text,
+        "behaviors": [{"type": "open_url", "default_url": link}],
+    }
+
+
+def findings_card(world: Any, answer: str, message_id: str) -> list[dict[str, Any]]:
+    """The elements of the findings a handed-over mention's session answered with."""
+    assert take(world, message_id) == ""
+    world.work()
+    world.runner.finish(answer)
+    world.work()
+    return json.loads(world.bot.posts[-1]["content"])["body"]["elements"]
+
+
+def test_the_findings_end_with_a_button_to_the_sls_search_the_session_named_and_drop_any_other_link(
+    world: Any,
+) -> None:
+    sls = load_tool_module("sls-logs")
+    link = sls.console("platform-uat-aliyun-logs", "platform-pms-uat", '"1024763567"', 1796000000, 1796000600)
+    begun(world)
+    elements = findings_card(world, f"{FOUND}\n\nSLS: {link}\n", "om_one")
+    assert elements[-5:-1] == [
+        {"tag": "markdown", "content": "Nothing ran after that."},
+        {"tag": "hr"},
+        sls_button(link),
+        {"tag": "hr"},
+    ]
+    assert not any("SLS:" in json.dumps(element) for element in elements)
+    elements = findings_card(world, f"Found it.\nSLS: `{link}`", "om_two")
+    assert elements[:4] == [
+        {"tag": "markdown", "content": "Found it."},
+        {"tag": "hr"},
+        sls_button(link),
+        {"tag": "hr"},
+    ]
+    elements = findings_card(world, f"Found it.\nSLS: https://example.com/\nSLS: {link}x y", "om_three")
+    assert [element["tag"] for element in elements] == ["markdown", "div"]
+    shown = elements[0]["content"]
+    assert shown.startswith("Found it.\nSLS: ") and "example.com" not in shown
+
+
 def test_a_failed_session_replaces_its_card_and_a_card_that_cannot_be_replaced_gets_a_new_message(
     world: Any,
 ) -> None:

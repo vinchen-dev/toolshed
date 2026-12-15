@@ -19,6 +19,8 @@ REPLACED = "This card is replaced by the findings when the investigation ends."
 _DETAILS = re.compile(r"(?mi)^\s*DETAILS:\s*")
 _REPLY = re.compile(r"(?mi)^\s*(?:REPLY|Suggested reply):\s*")
 _FENCE = re.compile(r"(?ms)^```[^\n]*\n(.*?)\n?^```[ \t]*$")
+_SLS = re.compile(r"(?mi)^[ \t]*SLS:[ \t]*[<`]?(\S*?)[>`]?[ \t]*(?:\n|$)")
+SLS_BUTTON = "Open the logs in SLS"
 NOTHING = "Forward the message to this chat first, then mention me, with or without your own words."
 LINK_ONLY = (
     "Only the Lark app can open a message link, so there is nothing for me to read. "
@@ -104,10 +106,20 @@ def _detailed(details: str) -> list[str]:
     return [part for part in parts if part.partition(":")[2].strip()]
 
 
+def _sls_link(answer: str) -> tuple[str, str]:
+    """The answer without its SLS: lines, and the first of their links that opens a search in the SLS
+    console; a link of any other shape is dropped."""
+    sls = load_tool_module("sls-logs")
+    link = next((found[1] for found in _SLS.finditer(answer) if sls.is_console(found[1])), "")
+    return _SLS.sub("", answer), link
+
+
 def findings(answer: str, entry: records.Entry, folder: Path) -> dict[str, Any]:
     """A session's answer as a card for lark-send: its summary, the reply it suggests as a quoted passage,
-    the details with the lines it quotes in code blocks, then how to go on. Credential lines are withheld."""
+    the details with the lines it quotes in code blocks, a button to the logs in SLS, then how to go on.
+    Credential lines are withheld."""
     footer = f"Took {entry.minutes() or 1} min. To continue: {resume(folder, entry.session_id)}"
+    answer, link = _sls_link(answer)
     # error-trace owns the rule for free text that may carry credentials; it works a line at a time.
     rule = load_tool_module("error-trace")
     body = "\n".join(rule.safe(line, max(len(line), 1)) for line in answer.splitlines()).strip()
@@ -119,6 +131,10 @@ def findings(answer: str, entry: records.Entry, folder: Path) -> dict[str, Any]:
     details = below[0].strip()[:DETAILS_CAP] if below else ""
     if details:
         parts += ["rule", "text: **Details**", *_detailed(details), "rule"]
+    if link:
+        if parts[-1:] != ["rule"]:
+            parts.append("rule")
+        parts += [f"button: {SLS_BUTTON} | {link}", "rule"]
     text = _fitted(summary.strip(), footer) or NO_SUMMARY
     return {"text": text, "card": True, "part": [*parts, f"plain: {footer}"]}
 

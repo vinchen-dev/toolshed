@@ -3,18 +3,22 @@
 Credentials are the temporary ones `shed sls-login` saves after a browser sign-in; when they run out they are
 renewed through sls-login with no window, while the single sign-on session lasts. SLS_AUTH=key, in the
 environment or ~/.config/aliyun-sls.env (chmod 600), switches to an AccessKey pair instead:
-ALIBABA_CLOUD_ACCESS_KEY_ID, ALIBABA_CLOUD_ACCESS_KEY_SECRET. Optional either way: SLS_ENDPOINT.
+ALIBABA_CLOUD_ACCESS_KEY_ID, ALIBABA_CLOUD_ACCESS_KEY_SECRET. Optional either way: SLS_ENDPOINT, and
+SLS_CONSOLE for the console the result links to.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import os
+import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -31,6 +35,9 @@ EXPIRY_MARGIN_S = 60  # a session this close to its end would expire in the midd
 DEFAULT_ENDPOINT = "ap-southeast-1.log.aliyuncs.com"
 DEFAULT_PROJECT = "platform-qat-aliyun-logs"
 DEFAULT_LOGSTORE = "platform-pms-qat"
+CONSOLE = "sls.console.alibabacloud.com"
+"""The SLS console's host; `SLS_CONSOLE` in the environment names another site's."""
+_CONSOLE_PATH = r"/lognext/project/[\w.-]+/logsearch/[\w.-]+\?[\w%=&.+-]+"
 BASE_FILTER = (
     "(__tag__:_container_name_: pms-session-manager-bdo "
     'OR (__tag__:_container_name_: pms-auto-deposit AND "[BDO]"))'
@@ -82,6 +89,35 @@ class LogResult(BaseModel):
     count: int
     truncated: bool
     lines: list[LogLine]
+    console: str
+    """The same search in the SLS console, over the same window."""
+
+
+def _endpoint() -> str:
+    """The SLS endpoint: `SLS_ENDPOINT` from the environment, else the Singapore one."""
+    return os.environ.get("SLS_ENDPOINT") or DEFAULT_ENDPOINT
+
+
+def _console_host() -> str:
+    return os.environ.get("SLS_CONSOLE") or CONSOLE
+
+
+def console(project: str, logstore: str, query: str, start: int, end: int) -> str:
+    """A link that opens a search in the SLS console, between two epoch seconds."""
+    asked = {
+        "slsRegion": _endpoint().split(".")[0],
+        "encode": "base64",
+        "queryString": base64.b64encode(query.encode()).decode(),
+        "queryTimeType": "99",
+        "startTime": start,
+        "endTime": end,
+    }
+    return f"https://{_console_host()}/lognext/project/{project}/logsearch/{logstore}?{urlencode(asked)}"
+
+
+def is_console(url: str) -> bool:
+    """Whether a link is shaped like one `console` builds, so it opens a search in the SLS console."""
+    return re.fullmatch(f"https://{re.escape(_console_host())}{_CONSOLE_PATH}", url) is not None
 
 
 def build_query(greps: Sequence[str], raw_query: str | None) -> str:
@@ -199,7 +235,7 @@ def run(params: Input, ctx: ToolContext) -> LogResult:
     end = parse_manila(params.end) if params.end else int(time.time())
     start = parse_manila(params.start) if params.start else end - params.minutes * 60
     query = build_query(params.grep, params.query)
-    client = make_client(os.environ.get("SLS_ENDPOINT", DEFAULT_ENDPOINT), creds)
+    client = make_client(_endpoint(), creds)
     ctx.log(f"# {params.project}/{params.logstore} {query}")
 
     lines: list[LogLine] = []
@@ -239,6 +275,7 @@ def run(params: Input, ctx: ToolContext) -> LogResult:
         count=len(lines),
         truncated=truncated,
         lines=lines,
+        console=console(params.project, params.logstore, query, start, end),
     )
 
 
@@ -262,5 +299,5 @@ TOOL = Tool(
         'shed sls-logs --start "2026-10-20 14:12" --end "2026-10-20 14:15"',
         "shed sls-logs --minutes 60 --grep timeout --grep Timeout --limit 200 --json",
     ),
-    version="0.2.0",
+    version="0.3.0",
 )
