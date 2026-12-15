@@ -156,7 +156,7 @@ def _moved(record: records.Record, reader: Any, names: Any, owner_id: str, at: i
             group=names.group(candidate.chat_id),
             who=names.sender(newest),
             at=newest.at,
-            link=link(candidate.chat_id, newest.position),
+            link=link(candidate.chat_id, reader.place(newest)),
             label=POSTED_AFTER,
         )
         taken.append(thread_id)

@@ -82,6 +82,8 @@ class Message:
     position: str = ""
     """Where the message sits in its chat, as Lark numbers it; empty when Lark gives none."""
     thread_id: str = ""
+    root_id: str = ""
+    """The first message of the thread this one replies in; empty for a message that is no reply."""
 
 
 def _table(value: Any) -> dict[str, Any]:
@@ -118,6 +120,7 @@ def parse(item: dict[str, Any]) -> Message:
         parent_id=str(item.get("parent_id") or ""),
         position=position if position.isdigit() else "",
         thread_id=str(item.get("thread_id") or ""),
+        root_id=str(item.get("root_id") or ""),
     )
 
 
@@ -176,6 +179,16 @@ class Reader:
         if not found:
             raise Refused(0, f"GET {path} failed: code=0 msg={NO_MESSAGE}")
         return parse(found[0])
+
+    def place(self, message: Message) -> str:
+        """Where a link opens the group for a message: at it, or at its thread's first message for a reply
+        in a thread, which Lark places in the chat only through that first one (seen 2026-12-15)."""
+        if message.position or not message.root_id:
+            return message.position
+        try:
+            return self.message(message.root_id).position
+        except Refused:
+            return ""
 
     def thread(self, thread_id: str, count: int) -> list[Message]:
         """A thread's newest messages, newest first."""

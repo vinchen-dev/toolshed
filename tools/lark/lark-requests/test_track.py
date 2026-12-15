@@ -97,6 +97,18 @@ def test_track_in_a_reply_tracks_the_replied_message_linked_at_its_place(trackin
     )
 
 
+def test_track_in_a_reply_to_a_message_inside_a_thread_links_to_the_threads_first_message(
+    tracking: Any,
+) -> None:
+    world, sent_at = tracking, tracking.now + 5
+    reply = {"thread_id": "omt_9", "root_id": "om_root", "message_position": "-3"}
+    root = message("om_root", "the question", at=sent_at - DAY, sender=COLLEAGUE, message_position="40")
+    asked = message("om_c", "can you check this", at=sent_at, sender=COLLEAGUE, **reply)
+    world.lark.add(root, asked, ask("om_ask", "track", at=sent_at + 15, parent_id="om_c"))
+    world.work()
+    assert items()["om_c"].link == CHAT_LINK + "&position=40"
+
+
 def test_forwards_then_track_add_one_item_by_the_first_forward_named_by_how_many_there_were(
     tracking: Any,
 ) -> None:

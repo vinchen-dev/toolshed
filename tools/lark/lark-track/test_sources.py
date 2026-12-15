@@ -6,8 +6,10 @@ from typing import Any
 from shed.registry import load_tool_module
 
 fakes = importlib.import_module(f"{load_tool_module('lark-track').__package__}.fakes")
-NOW, MINUTE, OPS_LINK = fakes.NOW, fakes.MINUTE, fakes.OPS_LINK
+NOW, MINUTE, DAY, OPS_LINK = fakes.NOW, fakes.MINUTE, fakes.DAY, fakes.OPS_LINK
 alerted, begun, records = fakes.alerted, fakes.begun, fakes.records
+REPLY = {"thread_id": "omt_1", "root_id": "om_root", "message_position": "-3"}
+"""A reply in thread omt_1 as Lark returns it (seen 2026-12-15): placed in the chat by its first message."""
 
 
 def items() -> dict[str, Any]:
@@ -113,11 +115,16 @@ def test_a_thread_where_someone_else_posted_after_the_owner_becomes_a_thread_nam
     world: Any,
 ) -> None:
     begun(world)
-    world.lark.add(fakes.said("om_mine", at=world.now - 30, thread_id="omt_1"))
+    world.lark.add(
+        fakes.said(
+            "om_root", at=world.now - DAY, sender="ou_colleague", thread_id="omt_1", message_position="4149"
+        ),
+        fakes.said("om_mine", at=world.now - 30, **REPLY),
+    )
     world.run(work=True)
     assert items() == {}
     world.now += 15 * MINUTE
-    world.lark.add(fakes.said("om_theirs", at=world.now - 60, thread_id="omt_1", sender="ou_colleague"))
+    world.lark.add(fakes.said("om_theirs", at=world.now - 60, sender="ou_colleague", **REPLY))
     result, _ = world.run(work=True)
     assert result.tracked == ["omt_1"]
     assert items()["omt_1"].model_dump() == {
@@ -130,7 +137,7 @@ def test_a_thread_where_someone_else_posted_after_the_owner_becomes_a_thread_nam
         "group": "Ops",
         "who": "Colleague",
         "at": world.now - 60,
-        "link": OPS_LINK,
+        "link": OPS_LINK + "&position=4149",
         "note": "",
         "label": "posted after you",
         "forwarded": 0,
@@ -138,6 +145,17 @@ def test_a_thread_where_someone_else_posted_after_the_owner_becomes_a_thread_nam
         "bot_at": 0,
         "request": "",
     }
+
+
+def test_a_thread_whose_first_message_lark_will_not_show_opens_its_group(world: Any) -> None:
+    begun(world)
+    world.lark.messages["om_root"] = fakes.inbox.refusal(230110, "message deleted")
+    world.lark.add(fakes.said("om_mine", at=world.now - 30, **REPLY))
+    world.run(work=True)
+    world.now += 15 * MINUTE
+    world.lark.add(fakes.said("om_theirs", at=world.now - 60, sender="ou_colleague", **REPLY))
+    world.run(work=True)
+    assert items()["omt_1"].link == OPS_LINK
 
 
 def test_a_bot_posting_after_the_owner_counts_too(world: Any) -> None:

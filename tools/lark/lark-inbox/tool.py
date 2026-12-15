@@ -272,7 +272,7 @@ class _Check:
                 sender=names.sender(message),
                 in_thread=message.in_thread,
                 snippet=snippet(message.kind, message.content, message.mentioned, **shown),
-                position=message.position,
+                position=reader.place(message),
             )
             if chat and message.chat_id == chat and message.sender_id != self.owner_id:
                 self.record.entries[message_id] = _entry(found, "listed", self.at_now)

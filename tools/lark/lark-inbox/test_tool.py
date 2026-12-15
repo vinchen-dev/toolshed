@@ -216,6 +216,20 @@ def test_the_link_opens_the_group_at_the_message_when_lark_gives_its_position(wo
     assert [m.link for m in result.mentions] == [OPS_LINK, OPS_LINK, at_the_message]
 
 
+def test_a_mention_in_a_thread_opens_the_group_at_the_threads_first_message(world: Any) -> None:
+    begun(world)
+    reply = {"thread_id": "omt_1", "root_id": "om_root", "message_position": "-3"}
+    root = mention("om_root", "the payout job failed", at=NOW - DAY, mentions=[], message_position="83")
+    world.lark.add(root, mention("om_1", at=NOW + 30, **reply))
+    result, _ = world.run(notify=True)
+    at_the_thread = OPS_LINK + "&position=83"
+    assert [text.splitlines()[-1] for _, _, text in world.bot.sent()] == [at_the_thread]
+    assert [m.link for m in result.mentions] == [at_the_thread]
+    world.now += MINUTE
+    result, _ = world.run()
+    assert [m.link for m in result.mentions] == [at_the_thread]
+
+
 def test_a_mention_leaves_the_inbox_seven_days_on(world: Any) -> None:
     begun(world)
     world.lark.add(mention("om_1", at=NOW + 30))

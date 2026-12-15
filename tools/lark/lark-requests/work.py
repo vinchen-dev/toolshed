@@ -253,7 +253,7 @@ class Work:
             return handover.Target(
                 key=request.parent_id,
                 label="replied message",
-                link=link(first.chat_id or self.chat_id, first.position) if first else link(self.chat_id),
+                link=link(first.chat_id or self.chat_id, chat.place(first)) if first else link(self.chat_id),
                 at=first.at if first else request.at,
                 bot=bool(first and first.sender_id in self.bot_ids),
                 **self._where(first, owner_id),

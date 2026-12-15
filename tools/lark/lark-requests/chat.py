@@ -53,3 +53,7 @@ class Chat:
         path = f"{MESSAGES}/{quote(message_id, safe='')}"
         data = self._reader.ask(lambda: self._client.get(path))
         return [reading().parse(item) for item in reading().items(data)]
+
+    def place(self, message: Any) -> str:
+        """Where a link opens the chat for a message, its thread's first message for a reply in a thread."""
+        return str(self._reader.place(message))
