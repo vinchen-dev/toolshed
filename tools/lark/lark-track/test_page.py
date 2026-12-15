@@ -125,7 +125,8 @@ def test_the_page_lists_ongoing_oldest_first_and_resolved_newest_first_with_a_bu
         "| Reopen",
         "yesterday 17:20 | Added |  |  | refund rule | Dashboard | Open in Lark | Reopen",
     ]
-    assert f'href="{html.escape(CHAT_LINK)}"' in shown
+    new_tab = 'target="_blank" rel="noopener"'
+    assert f'<a class="button" href="{html.escape(CHAT_LINK)}" {new_tab}>Open in Lark</a>' in shown
     assert '<input type="hidden" name="key" value="om_f">' in shown
 
 

@@ -123,7 +123,11 @@ def _cells(one: records.Item) -> str:
 
 
 def _link(one: records.Item) -> str:
-    return f'<td><a href="{esc(one.link)}">Open in Lark</a></td>' if one.link else "<td></td>"
+    if not one.link:
+        return "<td></td>"
+    return (
+        f'<td><a class="button" href="{esc(one.link)}" target="_blank" rel="noopener">Open in Lark</a></td>'
+    )
 
 
 def _ongoing(items: dict[str, records.Item], at: int) -> str:

@@ -217,7 +217,10 @@ button.switch[aria-checked="true"]::before { transform: translateX(14px); }
 button.switch:disabled { opacity: .5; cursor: not-allowed; }
 button.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 a.button { display: inline-flex; align-items: center; min-height: 28px; padding: 3px 11px; border: 1px solid var(--line-strong);
-           border-radius: 6px; background: var(--surface); color: inherit; font-size: 13px; font-weight: 500; text-decoration: none; }
+           border-radius: 6px; background: var(--surface); color: inherit; font-size: 13px; font-weight: 500; text-decoration: none;
+           white-space: nowrap; box-shadow: var(--shadow-1); transition: background .15s, border-color .15s, box-shadow .15s; }
+a.button:hover { background: var(--surface-2); }
+a.button:active { box-shadow: none; }
 .hint { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
 .scrim { position: fixed; inset: 0; z-index: 4; background: rgba(24, 24, 27, .45); }
 dialog.popup { position: fixed; inset: 0; z-index: 5; width: min(540px, calc(100% - 32px)); margin: auto; padding: var(--s6);
