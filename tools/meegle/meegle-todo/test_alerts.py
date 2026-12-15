@@ -54,7 +54,26 @@ def test_four_changes_are_combined_into_one_alert(world: Any) -> None:
         "Finance AI · Task · In Progress",
         "https://project.larksuite.com/4pzkfw/task/detail/1",
     ]
+    assert fakes.buttons(world) == []
     assert (todo.posted, [c.announced for c in todo.changes]) == (1, [True] * 4)
+
+
+def test_an_alert_whose_link_is_not_https_keeps_it_in_the_text_instead_of_a_button() -> None:
+    alerts = importlib.import_module(f"{module.__package__}.alerts")
+    link = "http://project.example.test/task/detail/1"
+    one = alerts.Alert(
+        key="k",
+        kind="assigned",
+        name="task",
+        space="Finance AI",
+        type="Task",
+        step="To Do",
+        link=link,
+        found_at=NOW,
+    )
+
+    assert one.card() == {"title": "Assigned to you: task", "text": one.text()}
+    assert one.text().splitlines()[-1] == link
 
 
 def test_thirty_five_changes_take_three_alerts_and_the_rest_wait_for_the_next_run(world: Any) -> None:

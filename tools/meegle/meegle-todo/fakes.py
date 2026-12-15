@@ -453,6 +453,21 @@ def alerts(world: World) -> list[tuple[str, str, str]]:
     return [sent for sent in world.bot.sent() if "open on your Meegle to-do" not in sent[1]]
 
 
+def buttons(world: World) -> list[tuple[str, str]]:
+    """Each button the posted cards carry: its words and the address it opens."""
+    out = []
+    for body in world.bot.posts:
+        elements = (
+            json.loads(body["content"])["body"]["elements"] if body["msg_type"] == "interactive" else []
+        )
+        out += [
+            (element["text"]["content"], element["behaviors"][0]["default_url"])
+            for element in elements
+            if element["tag"] == "button"
+        ]
+    return out
+
+
 _LINKED = re.compile(r"\[(.*)\]\((https://[^)]+)\)")
 _ADDRESS = re.compile(r"\[[^\]]*\]\((https?://[^)]+)\)")
 Space = tuple[str, list[list[str]]]

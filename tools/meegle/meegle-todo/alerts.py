@@ -11,6 +11,7 @@ from shed.registry import load_tool_module
 from .record import Entry
 
 LABELS = {"assigned": "Assigned to you", "unassigned": "No longer assigned to you"}
+BUTTON = "View Details"
 
 
 def lark_alerts() -> Any:
@@ -61,12 +62,20 @@ class Alert:
         cap = int(load_tool_module("lark-send").TITLE_CAP)
         return f"{label}: {lark_alerts().cut(self.name, cap - len(label) - 2)}"
 
-    def text(self) -> str:
+    def _said(self) -> str:
         lines = [self._where()]
         if self.kind == "unassigned":
             lines.append(self._who())
-        lines += [f"Found {lark_alerts().manila(self.found_at)}", self.link]
-        return "\n".join(lines)
+        return "\n".join([*lines, f"Found {lark_alerts().manila(self.found_at)}"])
+
+    def text(self) -> str:
+        return f"{self._said()}\n{self.link}"
+
+    def card(self) -> dict[str, Any]:
+        """This change on its own as lark-send input, its link a button as in the mention alerts."""
+        if not self.link.startswith("https://"):
+            return {"title": self.title(), "text": self.text()}
+        return {"title": self.title(), "text": self._said(), "part": [f"button: {BUTTON} | {self.link}"]}
 
     def entry(self) -> str:
         """This change inside a combined alert."""

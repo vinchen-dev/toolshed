@@ -383,7 +383,14 @@ class _Check:
             records.save(self.record)
 
         told = [alerts.Alert.of(key, entry) for key, entry in waiting]
-        self.posted = batching.announce(told, send_module.TEXT_CAP, post, done, alerts.heading)
+        if len(told) <= batching.SINGLE_MAX:
+            # A few changes go out one by one, each with a button to its work item; a combined one stays text.
+            for alert in told:
+                send.run(send.input(**alert.card()), self.ctx)
+                done([alert])
+            self.posted = len(told)
+        else:
+            self.posted = batching.announce(told, send_module.TEXT_CAP, post, done, alerts.heading)
         left = sum(1 for entry in self.record.entries.values() if entry.state == "waiting")
         if left:
             more = "assignment change" if left == 1 else "assignment changes"

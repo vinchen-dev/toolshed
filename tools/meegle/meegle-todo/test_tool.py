@@ -78,7 +78,11 @@ def test_a_work_item_assigned_to_the_owner_is_announced_in_the_default_chat(worl
     assert text.splitlines() == [
         "Finance AI · Task · In Progress",
         "Found 2025-12-08 10:05",
-        "https://project.larksuite.com/4pzkfw/task/detail/13529271",
+        "",
+        "View Details",
+    ]
+    assert fakes.buttons(world) == [
+        ("View Details", "https://project.larksuite.com/4pzkfw/task/detail/13529271")
     ]
     assert (todo.joined, todo.posted, todo.why_not) == (1, 1, "")
     assert [(c.kind, c.name, c.announced) for c in todo.changes] == [("assigned", "Vendor validation", True)]
@@ -160,7 +164,12 @@ def test_a_step_now_owned_by_someone_else_is_announced_as_no_longer_assigned(wor
         "Master · Story · Code Review",
         "Now owned by Ana",
         "Found 2025-12-08 10:05",
+        "",
+        "View Details",
+    ]
+    assert [url for _, url in fakes.buttons(world)] == [
         "https://project.larksuite.com/spaces/story/detail/16463886",
+        "https://project.larksuite.com/4pzkfw/task/detail/2",
     ]
     assert sent[1][2].splitlines()[1] == "Nobody owns this step now"
     assert (todo.left, todo.on_todo) == (2, 0)
@@ -562,9 +571,9 @@ def test_a_work_item_from_a_space_never_seen_before_is_announced(world: Any) -> 
 
     todo, _ = world.run(notify=True)
 
-    ((_, title, text),) = fakes.alerts(world)
+    ((_, title, _),) = fakes.alerts(world)
     assert title == "Assigned to you: New space task"
-    assert text.splitlines()[-1] == "https://project.larksuite.com/news/task/detail/2"
+    assert fakes.buttons(world) == [("View Details", "https://project.larksuite.com/news/task/detail/2")]
     assert not any("no longer lists" in note for note in todo.notes)
 
 
