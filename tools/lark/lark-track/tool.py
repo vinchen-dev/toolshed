@@ -47,8 +47,9 @@ def make_user_client(app_id: str, app_secret: str) -> Any:
 class Input(BaseModel):
     work: bool = Field(
         False,
-        description="Keep the list: track new mentions and threads, resolve on the owner's Done reaction and "
-        "post the daily list. The scheduled job sets it; without it nothing is asked of Lark or changed",
+        description="Keep the list: track new mentions, private messages and threads, resolve on the "
+        "owner's Done reaction and post the daily list. The scheduled job sets it; without it nothing is "
+        "asked of Lark or changed",
     )
     limit: int = Field(50, ge=1, le=500, description="How many tracked messages to list, ongoing first")
     env_file: str | None = Field(
@@ -78,6 +79,8 @@ class Entry(BaseModel):
 class Tracked(BaseModel):
     ongoing: int
     mentions: int
+    direct: int
+    """Ongoing runs of private messages sent to the owner."""
     threads: int
     added: int
     resolved_30d: int
@@ -121,6 +124,7 @@ def listed(record: records.Record, limit: int, at: int) -> Tracked:
     return Tracked(
         ongoing=len(ongoing),
         mentions=kinds.count("mention"),
+        direct=kinds.count("direct"),
         threads=kinds.count("thread"),
         added=kinds.count("added"),
         resolved_30d=len(resolved),
@@ -221,7 +225,7 @@ def _counted(count: int, word: str) -> str:
 
 def render(tracked: Tracked) -> str:
     lines = [
-        f"{tracked.ongoing} ongoing ({_counted(tracked.mentions, 'mention')}, "
+        f"{tracked.ongoing} ongoing ({_counted(tracked.mentions, 'mention')}, {tracked.direct} private, "
         f"{_counted(tracked.threads, 'thread')}, {tracked.added} added), "
         f"{tracked.resolved_30d} resolved in 30 days"
     ]
@@ -240,14 +244,15 @@ def render(tracked: Tracked) -> str:
 TOOL = Tool(
     name="lark-track",
     description=(
-        "List the owner's tracked Lark messages, each ongoing until the owner resolves it: mentions, threads "
-        "where someone posted after the owner, and messages the owner added from the default chat with "
-        "'@personal bot track'. Shows who, in which group and when, with a link, and no message text. "
-        "With --work, which belongs to the scheduled job, it also keeps the list and posts the daily list."
+        "List the owner's tracked Lark messages, each ongoing until the owner resolves it: alerted mentions "
+        "and private messages, threads where someone posted after the owner, and messages "
+        "the owner added from the default chat with '@personal bot track'. Shows who, in which group and "
+        "when, with a link, and no message text. With --work, which belongs to the scheduled job, it also "
+        "keeps the list and posts the daily list."
     ),
     input=Input,
     run=run,
     render=render,
     examples=("shed lark-track", "shed lark-track --limit 10 --json"),
-    version="0.1.0",
+    version="0.2.0",
 )

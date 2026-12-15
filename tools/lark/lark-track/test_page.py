@@ -147,7 +147,7 @@ def test_the_head_counts_by_kind_and_shows_the_last_run_the_next_list_and_the_si
     tracked()
     shown = re.sub(r"<[^>]+>", " ", page.page({}))
     words = " ".join(html.unescape(shown).split())
-    assert "Ongoing 2 (1 mention, 0 threads, 1 added)" in words
+    assert "Ongoing 2 (1 mention, 0 private, 0 threads, 1 added)" in words
     assert "Resolved in 30 days 2" in words
     assert "Last run 09:55" in words
     assert "Next list 17:00" in words
@@ -237,5 +237,5 @@ def test_the_page_says_how_to_track_from_lark(view: Any) -> None:
     ) in words
     assert (
         "To resolve one from your phone, give the bot's Tracking message, or a single mention alert, a Done "
-        "reaction. Mentions and threads are added by themselves."
+        "reaction. Mentions, private messages and threads are added by themselves."
     ) in words

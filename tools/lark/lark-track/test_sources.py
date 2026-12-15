@@ -42,13 +42,33 @@ def test_an_alerted_mention_becomes_one_ongoing_mention_with_where_who_when_its_
     }
     assert result.tracked == ["om_a"]
     assert shown.splitlines()[:3] == [
-        "1 ongoing (1 mention, 0 threads, 0 added), 0 resolved in 30 days",
+        "1 ongoing (1 mention, 0 private, 0 threads, 0 added), 0 resolved in 30 days",
         "This run tracked 1 and resolved 0; posted no daily list (not a list day)",
         "2025-12-06 13:46  mention  Ops  Colleague  mentioned you  " + OPS_LINK + "&position=42",
     ]
     world.now += MINUTE
     again, _ = world.run(work=True)
     assert (again.tracked, list(items())) == ([], ["om_a"])
+
+
+def test_an_alerted_run_of_private_messages_is_tracked_as_private_with_its_alert(world: Any) -> None:
+    begun(world)
+    private = {"chat_id": "oc_dm", "group": "Private chat", "direct": True, "alert_id": "om_sent_4"}
+    alerted("om_dm", found_at=world.now, **private)
+    result, shown = world.run(work=True)
+    tracked = items()["om_dm"]
+    assert (tracked.kind, tracked.group, tracked.who, tracked.label, tracked.bot_message) == (
+        "direct",
+        "Private chat",
+        "Colleague",
+        "messaged you",
+        "om_sent_4",
+    )
+    assert (result.direct, result.mentions) == (1, 0)
+    assert (
+        shown.splitlines()[0]
+        == "1 ongoing (0 mentions, 1 private, 0 threads, 0 added), 0 resolved in 30 days"
+    )
 
 
 def test_the_owner_mentioning_themself_in_the_default_chat_is_tracked_and_others_there_are_not(

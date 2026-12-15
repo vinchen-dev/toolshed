@@ -141,6 +141,8 @@ def findings(answer: str, entry: records.Entry, folder: Path) -> dict[str, Any]:
 
 def given(entry: records.Entry) -> str:
     """What a session was given to work from, as the owner is told."""
+    if entry.mention and entry.direct:
+        return "the messages and what was said before them"
     if entry.mention:
         return "the mention and what was said before it"
     parts = ["your words"] if entry.words else []
@@ -154,10 +156,11 @@ def about(
 ) -> tuple[str, str]:
     """(title, text) of every message but the findings, which carry the session's own answer."""
     at = clock(entry.at)
-    named = f"The {at} mention's investigation" if entry.mention else f"Your {at} request"
+    handed = "message" if entry.direct else "mention"
+    named = f"The {at} {handed}'s investigation" if entry.mention else f"Your {at} request"
     if owed == "investigating":
         text = f"Taking {given(entry)}. Working in {folder.name}, for at most {minutes} minutes."
-        whose = f"the {at} mention" if entry.mention else f"your {at} request"
+        whose = f"the {at} {handed}" if entry.mention else f"your {at} request"
         return f"Investigating {whose}", text
     if owed == "waiting":
         ahead = "request before it is" if behind == 1 else f"{behind} requests before it are"

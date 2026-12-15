@@ -24,7 +24,8 @@ from shed.lib.env import require_env
 from shed.registry import load_tool_module
 
 Status = Literal["ok", "scope-missing", "error", "not-probed"]
-PERMISSION_CODES = {99991672, 99991679}
+# 230027 is what reading a private message without im:message.p2p_msg:get_as_user returned (2026-12-15).
+PERMISSION_CODES = {99991672, 99991679, 230027}
 _CODE_RE = re.compile(r"code=(\d+)")
 # Scope names are hints taken from Lark's docs and were not verified against a live app.
 SCOPE_HINTS = {

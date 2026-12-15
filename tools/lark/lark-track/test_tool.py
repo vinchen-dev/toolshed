@@ -21,7 +21,10 @@ def test_the_registry_loads_the_tool_with_a_description_on_every_input() -> None
 
 def test_nothing_is_listed_before_anything_is_tracked_and_lark_is_not_asked(world: Any) -> None:
     result, shown = world.run()
-    assert shown.splitlines()[0] == "0 ongoing (0 mentions, 0 threads, 0 added), 0 resolved in 30 days"
+    assert (
+        shown.splitlines()[0]
+        == "0 ongoing (0 mentions, 0 private, 0 threads, 0 added), 0 resolved in 30 days"
+    )
     assert result.items == []
     assert world.lark.calls == []
     assert world.bot.posts == []
@@ -40,7 +43,9 @@ def test_ongoing_ones_are_listed_oldest_first_then_the_resolved_ones_newest_firs
     )
     result, shown = world.run()
     assert [one.key for one in result.items] == ["om_link", "omt_thread", "om_new", "om_done", "om_older"]
-    assert shown.splitlines()[0] == "3 ongoing (1 mention, 1 thread, 1 added), 2 resolved in 30 days"
+    assert (
+        shown.splitlines()[0] == "3 ongoing (1 mention, 0 private, 1 thread, 1 added), 2 resolved in 30 days"
+    )
     assert shown.splitlines()[1] == "2025-12-04 13:46  added  refund rule  https://applink.larksuite.com/x"
     assert shown.splitlines()[2] == "2025-12-05 13:46  thread  Team Alpha  Peer  posted after you"
 

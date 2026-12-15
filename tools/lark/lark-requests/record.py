@@ -69,6 +69,8 @@ class Entry(BaseModel):
     """The id of the card that says its session is at work, which its findings then replace."""
     mention: bool = False
     """True when it is a mention of the owner handed over by the mention alerts, not the owner's own ask."""
+    direct: bool = False
+    """True when what the mention alerts handed over is private messages sent to the owner, not a mention."""
     tracked: str = ""
     """The key, on lark-track's list, of the message a track request tracked or found already tracked."""
 

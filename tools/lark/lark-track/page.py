@@ -38,7 +38,7 @@ LIST_HELP = (
 )
 HELP_RESOLVE = (
     "To resolve one from your phone, give the bot's Tracking message, or a single mention alert, a Done "
-    "reaction. Mentions and threads are added by themselves."
+    "reaction. Mentions, private messages and threads are added by themselves."
 )
 # The dashboard has no style for a text field or a select, so the page carries its own.
 FIELD = (
@@ -89,8 +89,8 @@ def _sign_in() -> str:
 def _facts(items: dict[str, records.Item], record: records.Record, config: Settings, at: int) -> str:
     ongoing = [one.kind for one in items.values() if one.state == "ongoing"]
     by_kind = (
-        f"{_plural(ongoing.count('mention'), 'mention')}, {_plural(ongoing.count('thread'), 'thread')}, "
-        f"{ongoing.count('added')} added"
+        f"{_plural(ongoing.count('mention'), 'mention')}, {ongoing.count('direct')} private, "
+        f"{_plural(ongoing.count('thread'), 'thread')}, {ongoing.count('added')} added"
     )
     today = datetime.fromtimestamp(at, MANILA)
     last = _when(record.worked_at, today) if record.worked_at else "none yet"

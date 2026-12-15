@@ -1,6 +1,7 @@
-"""Where tracked messages come from: the mentions lark-inbox announced, read from its record, and the threads
-the owner posted in where someone else posted after them; and how they are resolved, by the owner's Done
-reaction on the personal bot's message about one. Each changes the tracked list in place and returns keys."""
+"""Where tracked messages come from: the mentions and private messages lark-inbox announced, read from its
+record, and the threads the owner posted in where someone else posted after them; and how they are resolved,
+by the owner's Done reaction on the personal bot's message about one. Each changes the tracked list in place
+and returns keys."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from shed.registry import load_tool_module
 from . import record as records
 
 MENTIONED = "mentioned you"
+MESSAGED = "messaged you"
 POSTED_AFTER = "posted after you"
 MARGIN_S = 3600
 """How far each search for the owner's messages reaches back over the last one, as lark-inbox's does."""
@@ -47,7 +49,8 @@ def _thread_of(reader: Any, message_id: str) -> str:
 
 
 def mentions(record: records.Record, reader: Any, at: int) -> list[str]:
-    """Track each mention lark-inbox announced since tracking began, once; a tracked one adds nothing."""
+    """Track each mention, and each run of private messages, lark-inbox announced since tracking began,
+    once; a tracked one adds nothing."""
     began = record.began or at
     link = inbox("alerts").link
     taken: list[str] = []
@@ -60,14 +63,14 @@ def mentions(record: records.Record, reader: Any, at: int) -> list[str]:
         if key in record.items:
             continue
         record.items[key] = records.Item(
-            kind="mention",
+            kind="direct" if entry.direct else "mention",
             tracked_at=at,
             chat_id=entry.chat_id,
             group=entry.group,
             who=entry.sender,
             at=entry.at,
             link=link(entry.chat_id, entry.position),
-            label=MENTIONED,
+            label=MESSAGED if entry.direct else MENTIONED,
             bot_message=entry.alert_id,
             bot_at=entry.found_at if entry.alert_id else 0,
         )

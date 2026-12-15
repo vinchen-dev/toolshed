@@ -21,7 +21,7 @@ CANDIDATE_KEPT_S = 7 * DAY_S
 SEEN_KEPT_S = 8 * DAY_S
 """Longer than lark-inbox keeps a mention, so a mention it still holds is never taken twice."""
 
-Kind = Literal["mention", "thread", "added"]
+Kind = Literal["mention", "direct", "thread", "added"]
 State = Literal["ongoing", "resolved"]
 How = Literal["", "reaction", "dashboard"]
 

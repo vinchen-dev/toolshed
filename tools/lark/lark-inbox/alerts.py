@@ -87,6 +87,8 @@ class Found:
     """What an investigation was started to find out, when the mention needs one."""
     reply: str = ""
     """A draft of what the owner could answer, when one was asked for and written."""
+    direct: bool = False
+    """Whether it is a private message, or several in a row, and not a mention in a group."""
 
     def _said(self) -> str:
         """The summary, when one was written, above the start of the message."""
@@ -126,8 +128,9 @@ class Found:
         if self.reply:
             parts += ["rule", "text: **Suggested reply**", f"quote: {self.reply}"]
         parts.append(f"button: View Details | {link(self.chat_id, self.position)}")
+        title = f"Message from {sender}" if self.direct else f"Mention in {cut(self.group, GROUP_WIDTH)}"
         return {
-            "title": f"Mention in {cut(self.group, GROUP_WIDTH)}",
+            "title": title,
             "text": f"**{sender[:1].upper()}{sender[1:]}**  {manila(self.at)}{thread}",
             "card": True,
             "part": parts,
@@ -135,6 +138,8 @@ class Found:
 
     def title(self) -> str:
         sender = cut(self.sender, SENDER_WIDTH)
+        if self.direct:
+            return f"{sender[:1].upper()}{sender[1:]} messaged you"
         return f"{sender[:1].upper()}{sender[1:]} mentioned you in {cut(self.group, GROUP_WIDTH)}"
 
     def text(self) -> str:

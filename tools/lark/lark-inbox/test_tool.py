@@ -17,6 +17,7 @@ OPS_LINK = fakes.OPS_LINK
 SEARCH = fakes.SEARCH
 lark = fakes.lark
 mention = fakes.mention
+private = fakes.private
 reads = fakes.reads
 begun = fakes.begun
 refusal = fakes.refusal
@@ -264,26 +265,38 @@ def test_a_message_older_than_seven_days_is_not_announced_even_when_the_search_r
     assert (world.bot.posts, result.new, result.mentions) == ([], 0, [])
 
 
-def test_a_run_with_nothing_new_makes_one_call_to_lark(world: Any) -> None:
+def test_a_run_with_nothing_new_makes_two_calls_to_lark_one_for_mentions_one_for_private_messages(
+    world: Any,
+) -> None:
     begun(world)
     asked = {"query": "", "at_chatter_ids": ["ou_owner"], "chat_type": "group_chat"}
+    p2p = {"query": "", "chat_type": "p2p_chat"}
     window = {"start_time": str(NOW - 7 * DAY), "end_time": str(NOW + HOUR)}
-    assert searched(world) == [(SEARCH, {**asked, **window})]
+    assert searched(world) == [(SEARCH, {**asked, **window}), (SEARCH, {**p2p, **window})]
     world.lark.add(mention("om_1", at=NOW + 30))
     world.run(notify=True)
     world.now += MINUTE
     world.lark.calls.clear()
     world.run(notify=True)
     window = {"start_time": str(NOW + MINUTE - HOUR), "end_time": str(NOW + 2 * MINUTE + HOUR)}
-    assert world.lark.calls == [("POST", SEARCH, {**asked, **window})]
+    assert world.lark.calls == [
+        ("POST", SEARCH, {**asked, **window}),
+        ("POST", SEARCH, {**p2p, **window}),
+    ]
     assert len(world.bot.posts) == 1
+
+
+def test_a_run_without_notify_does_not_search_private_messages(world: Any) -> None:
+    world.lark.add_private(private("om_dm"))
+    world.run()
+    assert [body["chat_type"] for _, body in searched(world)] == ["group_chat"]
 
 
 def test_every_page_of_the_search_is_followed_up_to_a_bound(world: Any) -> None:
     world.lark.add(*(mention(f"om_{n:04}", at=NOW - n) for n in range(150)))
     result, _ = world.run(notify=True)
     assert result.already_there == 150
-    assert [path for path, _ in searched(world)] == [
+    assert [path for path, body in searched(world) if body["chat_type"] == "group_chat"] == [
         SEARCH,
         SEARCH + "&page_token=50",
         SEARCH + "&page_token=100",

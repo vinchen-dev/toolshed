@@ -181,3 +181,14 @@ def test_a_mention_waits_behind_a_request_at_work_and_a_failed_one_is_named_as_a
         "The 13:48 mention's investigation failed",
         f"The session gave no findings: Reached maximum budget ($10). {AGAIN}",
     )
+
+
+def test_private_messages_handed_over_are_named_as_messages_not_a_mention(world: Any) -> None:
+    begun(world)
+    assert take(world, "om_dm", direct=True) == ""
+    world.work()
+    assert world.bot.sent()[-1][1:] == (
+        "Investigating the 13:47 message",
+        "Taking the messages and what was said before them. Working in pms, for at most 20 minutes.\n\n"
+        "This card is replaced by the findings when the investigation ends.",
+    )

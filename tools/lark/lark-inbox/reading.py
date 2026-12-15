@@ -1,5 +1,5 @@
-"""Read Lark as the owner for the inbox: the search for messages that @ them, one message by its id, and
-the group and member names that describe it."""
+"""Read Lark as the owner for the inbox: the search for messages that @ them and for their private
+messages, one message by its id, and the group and member names that describe it."""
 
 from __future__ import annotations
 
@@ -153,12 +153,19 @@ class Reader:
         """Ids of the group messages the owner sent between two times, and whether every page was read."""
         return self._search({"from_ids": [open_id]}, start, end)
 
-    def _search(self, whose: dict[str, list[str]], start: int, end: int) -> tuple[list[str], bool]:
+    def private(self, start: int, end: int) -> tuple[list[str], bool]:
+        """Ids of the messages in the owner's 1:1 chats between two times, whoever sent them, and whether
+        every page was read."""
+        return self._search({}, start, end, "p2p_chat")
+
+    def _search(
+        self, whose: dict[str, list[str]], start: int, end: int, chats: str = "group_chat"
+    ) -> tuple[list[str], bool]:
         """Both ends are always sent: the real tenant ignores a start time that comes without an end time."""
         body = {
             "query": "",
             **whose,
-            "chat_type": "group_chat",
+            "chat_type": chats,
             "start_time": str(start),
             "end_time": str(end),
         }
@@ -195,6 +202,17 @@ class Reader:
         query = {
             "container_id_type": "thread",
             "container_id": thread_id,
+            "sort_type": "ByCreateTimeDesc",
+            "page_size": count,
+        }
+        found = [parse(item) for item in items(self.ask(lambda: self._client.get(MESSAGES, query)))]
+        return sorted(found, key=lambda one: one.at, reverse=True)
+
+    def latest(self, chat_id: str, count: int) -> list[Message]:
+        """A chat's newest messages, newest first."""
+        query = {
+            "container_id_type": "chat",
+            "container_id": chat_id,
             "sort_type": "ByCreateTimeDesc",
             "page_size": count,
         }
@@ -252,6 +270,8 @@ class Names:
         self._groups: dict[str, str] | None = None
         self._members: dict[str, dict[str, str]] = {}
         self._members_refused = False
+        self.private: set[str] = set()
+        """The 1:1 chats among the run's messages, whose members are asked for apart from the groups'."""
         self.notes: list[str] = []
 
     def group(self, chat_id: str) -> str:
@@ -266,6 +286,8 @@ class Names:
     def sender(self, message: Message) -> str:
         if message.from_bot:
             return "a bot"
+        if message.chat_id in self.private:
+            return self._person(message)
         if message.chat_id not in self._members and not self._members_refused:
             try:
                 self._members[message.chat_id] = self._reader.members(message.chat_id)
@@ -275,3 +297,13 @@ class Names:
                 hint = f"; {MEMBERS_HINT}" if exc.code in codes else ""
                 self.notes.append(f"Sender names could not be read ({exc.said}){hint}")
         return self._members.get(message.chat_id, {}).get(message.sender_id) or "someone"
+
+    def _person(self, message: Message) -> str:
+        """Who wrote in a 1:1 chat. A refusal there is noted and leaves the groups' member names alone."""
+        if message.chat_id not in self._members:
+            try:
+                self._members[message.chat_id] = self._reader.members(message.chat_id)
+            except Refused as exc:
+                self._members[message.chat_id] = {}
+                self.notes.append(f"A private chat's member names could not be read ({exc.said})")
+        return self._members[message.chat_id].get(message.sender_id) or "someone"

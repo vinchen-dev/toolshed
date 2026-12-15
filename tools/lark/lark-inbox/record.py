@@ -1,5 +1,5 @@
-"""The record of what became of each message that mentioned the owner: one owner-only JSON file under the
-shed's state folder, replaced whole on every save.
+"""The record of what became of each message that mentioned the owner, and of each private message sent to
+them: one owner-only JSON file under the shed's state folder, replaced whole on every save.
 
 It holds ids, times and names, never message text, and an entry leaves seven days after it was found.
 """
@@ -34,6 +34,9 @@ class Entry(BaseModel):
     started_at: int = 0
     alert_id: str = ""
     """The message that announced it on its own; empty when a combined alert did."""
+    direct: bool = False
+    """Whether it is the first of one person's private messages, which its alert stands for, and not a
+    mention."""
 
 
 class Record(BaseModel):

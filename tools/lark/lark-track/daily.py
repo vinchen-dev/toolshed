@@ -31,8 +31,8 @@ COLUMNS = (
     {"title": "About", "width": "27%"},
     {"title": "Open", "kind": "link", "width": "16%"},
 )
-WORDS = {"mention": "mention", "thread": "thread"}
-"""The Open cell's words for a mention and a thread; an added message says what it is."""
+WORDS = {"mention": "mention", "direct": "message", "thread": "thread"}
+"""The Open cell's words for a mention, a private message and a thread; an added message says what it is."""
 
 
 def slot(config: Settings, record: records.Record, at: int) -> tuple[str, str]:

@@ -14,9 +14,17 @@ NOT_RUNNING = "requests to the personal bot have never run on this machine"
 
 
 def take(
-    message_id: str, at: int, request: str, title: str, now: int, beside: dict[str, str] | None = None
+    message_id: str,
+    at: int,
+    request: str,
+    title: str,
+    now: int,
+    beside: dict[str, str] | None = None,
+    *,
+    direct: bool = False,
 ) -> str:
-    """Queue one mention to be investigated; '' when it waits its turn, else why it does not.
+    """Queue one mention, or one run of private messages (`direct`), to be investigated; '' when it waits
+    its turn, else why it does not.
 
     `request` is the file its session reads and `title` heads its findings; `beside` holds more files for
     the session, by name. A mention that is already there is left as it is.
@@ -39,7 +47,7 @@ def take(
             why = exc.strerror or type(exc).__name__
             raise ToolError(f"Could not write the mention's files in {home.path} ({why})") from exc
         record.entries[message_id] = records.Entry(
-            found_at=now, at=at, state="waiting", words=True, material=1, mention=True
+            found_at=now, at=at, state="waiting", words=True, material=1, mention=True, direct=direct
         )
         records.save(record)
     return ""

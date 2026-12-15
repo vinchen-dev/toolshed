@@ -30,13 +30,14 @@ from .callback import receive
 ENV_FILE = Path.home() / ".config" / "lark-personal.env"
 AUTHORIZE_URL = "https://accounts.larksuite.com/open-apis/authen/v1/authorize"
 CALLBACK_PORT = 8766
-# Only what the probes in lark-app-access use; asking for one the personal bot lacks fails the sign-in.
-# The last one reads a group's members, which is where lark-inbox finds the name of who mentioned the owner.
+# What the probes in lark-app-access use, and the private messages lark-inbox reads; asking for one the
+# personal bot lacks fails the sign-in. im:chat.members:read is where lark-inbox finds a sender's name.
 USER_SCOPES = (
     "offline_access",
     "im:chat:read",
     "im:message:readonly",
     "im:message.group_msg:get_as_user",
+    "im:message.p2p_msg:get_as_user",
     "im:message.reactions:read",
     "search:message",
     "im:chat.members:read",

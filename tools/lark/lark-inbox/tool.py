@@ -1,5 +1,6 @@
 """Find the messages that mention the owner in their Lark groups and, with --notify, announce each new
-one once through lark-send.
+one once through lark-send, with each run of private messages someone sent the owner and they have not
+answered.
 
 No message text is returned, logged or recorded: it travels only inside a mention alert.
 """
@@ -17,9 +18,10 @@ from pydantic import BaseModel, Field
 from shed import Tool, ToolContext, ToolError
 from shed.registry import load_tool, load_tool_module
 
-from . import alerts, reading, summaries
+from . import alerts, direct, reading, summaries
 from . import record as records
 from .alerts import Alert, Found, Unreadable
+from .snippet import WIDTH as PLAIN_WIDTH
 from .snippet import snippet
 
 WINDOW_S = 7 * 86400
@@ -35,7 +37,8 @@ class Input(BaseModel):
     notify: bool = Field(
         False,
         description="Post a mention alert to the default chat on the send list for each mention not yet "
-        "announced. The scheduled job sets it; without it nothing is posted or recorded",
+        "announced, and for each run of private messages someone sent you that you have not answered. The "
+        "scheduled job sets it; without it nothing is posted or recorded",
     )
     summary: bool = Field(
         False,
@@ -157,6 +160,7 @@ def _entry(found: Found, state: records.State, at_now: int) -> records.Entry:
         sender=found.sender,
         in_thread=found.in_thread,
         position=found.position,
+        direct=found.direct,
     )
 
 
@@ -196,8 +200,9 @@ class _Check:
         self.announced = 0
         self.posted = 0
         self.notes: list[str] = []
-        self.read: dict[str, tuple[reading.Message, reading.Names]] = {}
-        """Each new mention's message and the names beside it, for the session that summarises it."""
+        self.read: dict[str, tuple[list[reading.Message], reading.Names]] = {}
+        """Each new alert's messages and the names beside them, for the session that summarises it: a
+        mention's one message, or the private messages of a burst."""
 
     def run(self, reader: reading.Reader) -> Inbox:
         record = self.record
@@ -211,18 +216,25 @@ class _Check:
             if self.params.notify:
                 records.save(record)
         fresh = [m for m in ids if m not in record.entries or record.entries[m].state == "refused"]
+        private, private_complete = ([], True)
+        if self.params.notify:
+            window = (start, self.at_now + MARGIN_S)
+            private, private_complete = direct.search(reader, window, record.entries, self.notes)
+        complete = complete and private_complete
         if self.params.notify and record.began is None:
-            return self._begin(fresh, complete)
+            return self._begin([*fresh, *private], complete)
         self._read(reader, fresh[:READ_CAP])
         if len(fresh) > READ_CAP:
             left = len(fresh) - READ_CAP
             self.notes.append(f"The next run reads {left} more of the messages the search found")
         if self.params.notify:
+            self._read_private(reader, private)
             if self.params.summary:
                 self._summarise(reader, self._extras())
             self._collect()
             self._announce()
-        if complete and len(fresh) <= READ_CAP and not self._unfinished():
+        read_all = len(fresh) <= READ_CAP and len(private) <= READ_CAP
+        if complete and read_all and not self._unfinished():
             record.searched_until = self.at_now
         if self.params.notify:
             records.save(record)
@@ -278,7 +290,28 @@ class _Check:
                 self.record.entries[message_id] = _entry(found, "listed", self.at_now)
             else:
                 self.found.append(found)
-                self.read[message_id] = (message, names)
+                self.read[message_id] = ([message], names)
+        self.found.sort(key=lambda found: found.at)
+        self.notes.extend(names.notes)
+
+    def _read_private(self, reader: reading.Reader, ids: list[str]) -> None:
+        """Sort the new private messages: each burst becomes an alert, keyed by its first message."""
+        if not ids:
+            return
+        if len(ids) > READ_CAP:
+            self.notes.append(f"The next run reads {len(ids) - READ_CAP} more private messages")
+        sorted_out = direct.sort(reader, ids[:READ_CAP], self.owner_id, self.since, self.record.entries)
+        for message_id, why in sorted_out.left_out.items():
+            self._leave_out(message_id, why)
+        for message_id, said in sorted_out.refused.items():
+            self.record.entries[message_id] = records.Entry(found_at=self.at_now, state="refused", why=said)
+        self.notes.extend(sorted_out.notes)
+        width = CARD_WIDTH if self.params.card else PLAIN_WIDTH
+        made, names = direct.alerts_for(reader, sorted_out.bursts, width)
+        for alert, messages in made:
+            self.new += 1
+            self.found.append(alert)
+            self.read[alert.message_id] = (messages, names)
         self.found.sort(key=lambda found: found.at)
         self.notes.extend(names.notes)
 
@@ -323,13 +356,13 @@ class _Check:
         runner = make_runner()
         started: list[tuple[int, Any]] = []
         for found in list(self.found):
-            message, names = self.read[found.message_id]
+            messages, names = self.read[found.message_id]
             try:
-                before = [(names.sender(one), one) for one in reader.before(message, summaries.BEFORE)]
+                before = [(names.sender(one), one) for one in reader.before(messages[0], summaries.BEFORE)]
             except reading.Refused:
                 before = []
             try:
-                request = summaries.request_file(found, message, before, extras)
+                request = summaries.request_file(found, messages, before, extras)
                 pid = summaries.start(runner, found, request, self.params.model, extras)
             except ToolError as exc:
                 self.notes.append(f"No summary for {found.message_id} ({exc})")
@@ -376,11 +409,11 @@ class _Check:
         if not (self.params.investigate and wrote.investigate):
             return ""
         rules = summaries.reply_rules()
-        request = summaries.investigation(message_id, wrote.investigate, bool(rules))
+        request = summaries.investigation(message_id, wrote.investigate, bool(rules), direct=entry.direct)
         title = alerts.cut(f"Findings: {wrote.investigate}", load_tool_module("lark-send").TITLE_CAP)
         handover = importlib.import_module(f"{load_tool_module('lark-requests').__package__}.handover")
         beside = {summaries.RULES_FILE: rules} if rules else {}
-        why = handover.take(message_id, entry.at, request, title, self.at_now, beside)
+        why = handover.take(message_id, entry.at, request, title, self.at_now, beside, direct=entry.direct)
         if why:
             self.notes.append(f"No investigation for {message_id} ({why})")
             return ""
@@ -562,7 +595,8 @@ TOOL = Tool(
         "List the messages that mention the owner in the Lark groups they are in: who, in which group and "
         "when, with a link that opens the group and no message text. Reads Lark as the signed-in owner. "
         "With --notify, which belongs to the scheduled job, it also posts a mention alert to the default "
-        "chat for each mention not yet announced; --summary adds two or three lines on what is being asked, "
+        "chat for each mention not yet announced, and one for each run of private messages someone sent the "
+        "owner that they have not answered; --summary adds two or three lines on what is being asked, "
         "and --buzz buzzes the owner on each alert."
     ),
     input=Input,

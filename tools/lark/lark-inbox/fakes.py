@@ -54,8 +54,23 @@ def mention(
     }
 
 
+def private(
+    message_id: str,
+    words: str = "can you check this?",
+    *,
+    at: int = NOW - MINUTE,
+    chat: str = "oc_dm",
+    sender: str = "ou_colleague",
+    sender_type: str = "user",
+) -> dict[str, Any]:
+    """One message in a 1:1 chat of the owner's, as Lark returns it by its id."""
+    said = mention(message_id, words, at=at, chat=chat, sender=sender, sender_type=sender_type)
+    return {**said, "mentions": []}
+
+
 class FakeLark:
-    """Lark as the owner sees it: the messages that mention them, their groups and those groups' members.
+    """Lark as the owner sees it: the messages that mention them, their 1:1 chats, their groups and those
+    groups' members.
 
     A message, the group list, the member list or the search may be an exception, which is then raised;
     a message set to None is answered with nothing.
@@ -63,6 +78,8 @@ class FakeLark:
 
     def __init__(self) -> None:
         self.messages: dict[str, Any] = {}
+        self.private: dict[str, Any] = {}
+        """The messages of the owner's 1:1 chats, which only a search for those chats finds."""
         self.groups: Any = {"oc_ops": "Ops", "oc_team": "Team Alpha", "oc_private": "Owner and bot"}
         self.members: Any = {"ou_colleague": "Colleague", "ou_owner": "Owner"}
         self.search: Exception | None = None
@@ -75,18 +92,24 @@ class FakeLark:
         for message in messages:
             self.messages[message["message_id"]] = message
 
+    def add_private(self, *messages: dict[str, Any]) -> None:
+        for message in messages:
+            self.private[message["message_id"]] = message
+
     def _found(self, asked: dict[str, Any]) -> list[str]:
         """Ids of the messages inside the search's window; one Lark will not show has no time.
 
         As the real tenant does (seen 2026-12-07), a search without both ends of the window is not
-        narrowed by time at all, and a page larger than fifty is refused.
+        narrowed by time at all, and a page larger than fifty is refused. A search for 1:1 chats finds
+        only their messages, and any other only the groups'.
         """
+        pool = self.private if asked.get("chat_type") == "p2p_chat" else self.messages
         if not self.honours_window or "start_time" not in asked or "end_time" not in asked:
-            return list(self.messages)
+            return list(pool)
         start, end = int(asked["start_time"]), int(asked["end_time"])
         return [
             message_id
-            for message_id, message in self.messages.items()
+            for message_id, message in pool.items()
             if not isinstance(message, dict) or start <= int(message["create_time"]) // 1000 <= end
         ]
 
@@ -113,7 +136,8 @@ class FakeLark:
         """A group's or a thread's messages, newest first; a group's stop at the end time asked for."""
         container = asked["container_id"]
         field = "thread_id" if asked["container_id_type"] == "thread" else "chat_id"
-        mentions = [m for m in self.messages.values() if isinstance(m, dict) and m.get(field) == container]
+        known = [*self.messages.values(), *self.private.values()]
+        mentions = [m for m in known if isinstance(m, dict) and m.get(field) == container]
         said = self.history.get(container, [])
         if isinstance(said, Exception):
             raise said
@@ -132,7 +156,9 @@ class FakeLark:
         elif path.endswith("/members"):
             answer, key = self.members, "member_id"
         else:
-            answer, key = self.messages[path.rsplit("/", 1)[1]], ""
+            message_id = path.rsplit("/", 1)[1]
+            answer = self.private[message_id] if message_id in self.private else self.messages[message_id]
+            key = ""
         if isinstance(answer, Exception):
             raise answer
         if key:
