@@ -183,6 +183,60 @@ def test_a_mention_in_a_thread_is_kept_by_its_thread_and_one_in_a_tracked_thread
     assert [(key, one.state) for key, one in items().items()] == [("omt_1", "resolved")]
 
 
+def test_a_mention_that_later_starts_a_thread_and_a_mention_in_that_thread_are_one_item_kept_by_the_thread(
+    world: Any,
+) -> None:
+    begun(world)
+    first_at = world.now - MINUTE
+    alerted("om_root", found_at=world.now, position="32141", alert_id="om_sent_1")
+    world.run(work=True)
+    world.now += HOUR
+    world.lark.add(fakes.inbox.mention("om_t2", thread_id="omt_1", root_id="om_root"))
+    alerted("om_t2", found_at=world.now, in_thread=True, alert_id="om_sent_2")
+    result, _ = world.run(work=True)
+    assert result.tracked == []
+    assert [(key, one.state, one.at, one.link, one.bot_message) for key, one in items().items()] == [
+        ("omt_1", "ongoing", first_at, OPS_LINK + "&position=32141", "om_sent_1"),
+    ]
+
+
+def test_when_a_threads_first_message_and_the_thread_are_both_tracked_the_ongoing_one_is_kept(
+    world: Any,
+) -> None:
+    begun(world)
+    saved = records.load()
+    saved.items["om_root"] = fakes.item(link="first", now=world.now)
+    saved.items["omt_1"] = fakes.item(state="resolved", resolved_at=world.now, link="thread", now=world.now)
+    records.save(saved)
+    world.lark.add(fakes.inbox.mention("om_t2", thread_id="omt_1", root_id="om_root"))
+    alerted("om_t2", found_at=world.now, in_thread=True)
+    world.run(work=True)
+    assert [(key, one.state, one.link) for key, one in items().items()] == [("omt_1", "ongoing", "first")]
+
+
+def test_a_thread_on_a_tracked_mention_joins_its_item_rather_than_adding_another(world: Any) -> None:
+    begun(world)
+    alerted("om_root", found_at=world.now, position="4149", alert_id="om_sent_1")
+    world.lark.add(
+        fakes.said(
+            "om_root",
+            at=world.now - MINUTE,
+            sender="ou_colleague",
+            thread_id="omt_1",
+            message_position="4149",
+        ),
+        fakes.said("om_mine", at=world.now - 30, **REPLY),
+    )
+    world.run(work=True)
+    world.now += 15 * MINUTE
+    world.lark.add(fakes.said("om_theirs", at=world.now - 60, sender="ou_colleague", **REPLY))
+    result, _ = world.run(work=True)
+    assert result.tracked == []
+    assert [(key, one.kind, one.bot_message) for key, one in items().items()] == [
+        ("omt_1", "mention", "om_sent_1"),
+    ]
+
+
 def test_a_mention_whose_thread_lark_will_not_show_is_kept_by_its_own_id(world: Any) -> None:
     begun(world)
     world.lark.messages["om_t"] = fakes.inbox.refusal(230110, "message deleted")

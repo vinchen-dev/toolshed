@@ -38,14 +38,27 @@ def inbox(module: str) -> Any:
     return importlib.import_module(f"{load_tool_module('lark-inbox').__package__}.{module}")
 
 
-def _thread_of(reader: Any, message_id: str) -> str:
-    """The thread a mention sits in, or its own id when Lark will not show it; unreachable Lark fails."""
+def _thread_of(reader: Any, message_id: str) -> tuple[str, str]:
+    """The thread a mention sits in and the thread's first message, or its own id when Lark will not show it;
+    unreachable Lark fails."""
     reading = inbox("reading")
     with reading.reported("a mention's thread", "a mention's message"):
         try:
-            return reader.message(message_id).thread_id or message_id
+            message = reader.message(message_id)
         except reading.Refused:
-            return message_id
+            return message_id, ""
+    return message.thread_id or message_id, message.root_id
+
+
+def _join(record: records.Record, thread_id: str, first_id: str) -> None:
+    """Key the item of a thread's first message, tracked by its own id before the thread began, by the thread.
+    When the thread has an item too, the ongoing one stays, else the thread's."""
+    first = record.items.pop(first_id, None) if first_id and first_id != thread_id else None
+    if first is None:
+        return
+    held = record.items.get(thread_id)
+    if held is None or (first.state == "ongoing" and held.state != "ongoing"):
+        record.items[thread_id] = first
 
 
 def _tracked(entry: Any, link: str, at: int) -> records.Item:
@@ -97,8 +110,9 @@ def mentions(record: records.Record, reader: Any, at: int) -> list[str]:
             if _private(record, entry, where, at):
                 taken.append(entry.chat_id)
             continue
-        key = _thread_of(reader, message_id) if entry.in_thread else message_id
+        key, first = _thread_of(reader, message_id) if entry.in_thread else (message_id, "")
         record.mentions_seen[message_id] = at
+        _join(record, key, first)
         if key not in record.items:
             record.items[key] = _tracked(entry, where, at)
             taken.append(key)
@@ -178,6 +192,9 @@ def _moved(record: records.Record, reader: Any, names: Any, owner_id: str, at: i
             continue
         if newest.sender_id == owner_id:
             candidate.owner_at = newest.at
+            continue
+        _join(record, thread_id, newest.root_id)
+        if thread_id in record.items:
             continue
         record.items[thread_id] = records.Item(
             kind="thread",

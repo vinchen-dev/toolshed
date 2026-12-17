@@ -12,6 +12,12 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
   the same person moves that item to the new messages instead of adding another, and reopens it when you
   had resolved it; a Done reaction on the newest alert is the one that resolves it.
 
+### Fixed
+
+- `lark-track`: a mention that someone later started a thread on is one item with that thread. A mention in
+  the thread, or a post after yours there, used to add a second item with the same link; it now joins the
+  first, which is kept by the thread from then on.
+
 ## [0.13.2] - 2026-12-15
 
 ### Added

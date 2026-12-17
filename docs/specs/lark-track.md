@@ -64,6 +64,7 @@ A scheduled job runs `lark-track --work` every five minutes. `lark-requests` alr
 
 - Each one holds its kind (mention, thread, added), its state (ongoing, resolved), when it was tracked, when and how it was resolved (reaction or dashboard), the group and chat id, the sender (for a thread, the last sender), the time of the message, its link, the owner's note (added ones only) and, when there is one, the id of the personal bot's message about it.
 - A message in a thread is keyed by its thread, any other by its message id. A mention or a track request for something already tracked adds nothing, and does not reopen it when it is resolved.
+- A message tracked by its own id before someone started a thread on it is the thread's first message. When a mention in that thread, or a post after the owner's there, shows the thread (a reply's `root_id` names the first message), the item is kept by the thread from then on and nothing is added. If both were already tracked, the ongoing one stays, else the thread's.
 - An ongoing tracked message never leaves the record. A resolved one leaves 30 days after it was resolved.
 - The record is one owner-only file under the shed's state folder, kept through the store beside `lark-login` as the other Lark tools keep theirs. It holds ids, times, names, links and the owner's own notes, never text written by anyone else.
 
