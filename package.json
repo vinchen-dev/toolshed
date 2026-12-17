@@ -1,0 +1,26 @@
+{
+  "name": "tool-shed-dashboard",
+  "private": true,
+  "type": "module",
+  "description": "The tool-shed dashboard app, built into src/shed/static/app/ and served by `shed ui`.",
+  "scripts": {
+    "build": "biome check web vite.config.ts && tsc --noEmit -p tsconfig.json && vite build",
+    "dev": "vite",
+    "lint": "biome check web vite.config.ts"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.108.7",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^8.5.4"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}

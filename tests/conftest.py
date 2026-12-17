@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+import threading
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -146,3 +147,61 @@ def _plan_lines(tmp_path: Path, tools: Path, *, dry_run: bool = True, **kwargs: 
 def plan_lines() -> PlanLines:
     """Runs `shed update` on a tools tree with a fake home: plan_lines(tmp_path, tools, dry_run=True)."""
     return _plan_lines
+
+
+# --- the dashboard app in a headless browser (the only tests allowed a browser: docs/standards.md) -------
+
+NO_CHROMIUM = "Chromium is missing: run `uv run playwright install chromium`"
+
+
+def launch_chromium(playwright: Any) -> Any:
+    """Headless Chromium, or a failed test naming the command that installs it; never a skip."""
+    from playwright.sync_api import Error
+
+    try:
+        return playwright.chromium.launch()
+    except Error as exc:
+        pytest.fail(f"{NO_CHROMIUM} ({str(exc).splitlines()[0]})")
+
+
+@pytest.fixture
+def chromium_launcher() -> Callable[[Any], Any]:
+    """The launch the `chromium` fixture uses, to test what a machine without Chromium is told."""
+    return launch_chromium
+
+
+@pytest.fixture(scope="module")
+def chromium() -> Iterator[Any]:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = launch_chromium(playwright)
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def browser_page(chromium: Any) -> Iterator[Any]:
+    """A fresh page that may only reach this machine: anything else it asks for fails the test."""
+    context = chromium.new_context()
+    outside: list[str] = []
+    context.on("request", lambda req: req.url.startswith("http://127.0.0.1:") or outside.append(req.url))
+    page = context.new_page()
+    yield page
+    context.close()
+    assert outside == [], "the dashboard fetched something from the network"
+
+
+@pytest.fixture
+def app_server(tmp_path: Path, feature_tree: FeatureTree) -> Iterator[Any]:
+    """A dashboard with one job (echo, running kit/echo-x), its Setup tab on a fake home."""
+    from shed.ui import UIServer
+
+    tools = feature_tree(tmp_path / "tools", "kit", "echo-x", "zeta-x").parent
+    cron = tmp_path / "cron.toml"
+    cron.write_text('[jobs.echo]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "hi", upper = true }\n')
+    state, home = tmp_path / "state", tmp_path / "home"
+    srv = UIServer(("127.0.0.1", 0), cron_file=cron, state_dir=state, tools_dir=tools, home=home)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv
+    srv.stop()

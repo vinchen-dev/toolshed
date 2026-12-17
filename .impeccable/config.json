@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-17T04:38:02.064Z",
+        "reason": "dashboard-spa plan: web/src/styles.css is the dashboard stylesheet moved verbatim from src/shed/ui.py; Inter is the self-hosted font the root DESIGN.md (Typography) and docs/DESIGN.md section 10 record"
+      }
+    ]
+  }
+}

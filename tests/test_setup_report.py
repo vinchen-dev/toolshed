@@ -9,10 +9,12 @@ import subprocess
 import sys
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -524,15 +526,28 @@ def dashboard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[UISer
     srv.stop()
 
 
-def fetch(url: str, *, method: str = "GET", **headers: str) -> tuple[int, str, dict[str, str]]:
-    req = urllib.request.Request(url, method=method, data=b"" if method == "POST" else None)
+def fetch(url: str, *, method: str = "GET", **headers: str) -> tuple[int, dict[str, Any], dict[str, str]]:
+    """A page's `/api/ui` answer, or an action posted there: (status, the answer as JSON, headers)."""
+    parts = urllib.parse.urlsplit(url)
+    query = f"?{parts.query}" if parts.query else ""
+    req = urllib.request.Request(
+        f"{parts.scheme}://{parts.netloc}/api/ui{parts.path}{query}",
+        method=method,
+        data=b"" if method == "POST" else None,
+    )
     for name, value in headers.items():
         req.add_header(name.replace("_", "-"), value)
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
-            return resp.status, resp.read().decode(), dict(resp.headers)
+            return resp.status, json.loads(resp.read()), dict(resp.headers)
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read().decode(), dict(exc.headers)
+        return exc.code, json.loads(exc.read()), dict(exc.headers)
+
+
+def setup_rows(dashboard: UIServer) -> dict[str, dict[str, Any]]:
+    """Every row of every section on the Setup tab, by name."""
+    sections = fetch(f"{dashboard.url()}/setup")[1]["data"]["sections"]
+    return {row["name"]: row for section in sections for row in section["rows"]}
 
 
 def given(monkeypatch: pytest.MonkeyPatch, *sections: SetupSection) -> None:
@@ -547,44 +562,31 @@ def piece(name: str, state: SetupState, label: str, detail: str = "x", fix: str 
 def test_the_setup_tab_shows_each_section_with_pills_and_copyable_fixes_and_cannot_be_framed(
     dashboard: UIServer,
 ) -> None:
-    status, body, headers = fetch(f"{dashboard.url()}/setup")
-    assert status == 200
-    assert "<h1>Setup <small>" in body and "<h2>Shed <small>" in body
-    assert '<td class="key">Global shed</td><td><span class="pill fail">missing</span></td>' in body
-    assert (
-        '<button class="copy" type="button" data-copy="shed update" onclick="copyText(this)">copy</button>'
-        in body
-    )
-    assert headers["X-Frame-Options"] == "DENY"
-
-
-def test_every_dashboard_page_links_the_setup_tab_right_after_tunnels(dashboard: UIServer) -> None:
-    for path in ("/", "/tools", "/setup"):
-        assert (
-            '<a href="/tunnels">Tunnels</a><a href="/setup">Setup</a>' in fetch(f"{dashboard.url()}{path}")[1]
-        )
+    status, answer, _ = fetch(f"{dashboard.url()}/setup")
+    assert status == 200 and answer["data"]["sections"][0]["title"] == "Shed"
+    rows = setup_rows(dashboard)
+    assert rows["Global shed"]["state"] == "missing"
+    assert "shed update" in {row["fix"] for row in rows.values()}
+    with urllib.request.urlopen(f"{dashboard.url()}/setup", timeout=5) as resp:
+        assert resp.headers["X-Frame-Options"] == "DENY"
 
 
 @pytest.mark.parametrize(
     ("states", "strip"),
     [
-        (
-            ["ok", "absent"],
-            'class="strip ok"><span class="dot"></span><b>Everything is set up</b><span>2 of 2 checks',
-        ),
-        (
-            ["ok", "attention"],
-            'class="strip warn"><span class="dot"></span><b>1 thing needs attention</b><span>1 of 2',
-        ),
+        (["ok", "absent"], ("ok", "Everything is set up", ["2 of 2 checks pass"])),
+        (["ok", "attention"], ("warn", "1 thing needs attention", ["1 of 2 checks pass"])),
         (
             ["missing", "missing", "attention", "ok"],
-            'class="strip fail"><span class="dot"></span><b>2 things are missing</b>'
-            "<span>1 needs attention</span><span>1 of 4 checks pass</span>",
+            ("fail", "2 things are missing", ["1 needs attention", "1 of 4 checks pass"]),
         ),
     ],
 )
 def test_the_strip_says_what_is_missing_or_needs_attention_before_how_many_checks_pass(
-    dashboard: UIServer, monkeypatch: pytest.MonkeyPatch, states: list[SetupState], strip: str
+    dashboard: UIServer,
+    monkeypatch: pytest.MonkeyPatch,
+    states: list[SetupState],
+    strip: tuple[str, str, list[str]],
 ) -> None:
     rows = [piece(f"piece {i}", state, state) for i, state in enumerate(states)]
     given(
@@ -592,16 +594,18 @@ def test_the_strip_says_what_is_missing_or_needs_attention_before_how_many_check
         SetupSection("Shed", "note", ("detail",), rows[:1]),
         SetupSection("Vault", "note", ("detail",), rows[1:]),
     )
-    assert f'<div id="strip" {strip}' in fetch(f"{dashboard.url()}/setup")[1]
+    shown = fetch(f"{dashboard.url()}/setup")[1]["strip"]
+    assert (shown["state"], shown["headline"], shown["stats"][:-1]) == strip
+    assert shown["stats"][-1].startswith("checked ")
 
 
 @pytest.mark.parametrize("header", FORWARDED)
 def test_the_setup_tab_through_a_tunnel_or_proxy_is_refused(dashboard: UIServer, header: str) -> None:
-    status, body, _ = fetch(f"{dashboard.url()}/setup", **{header: "203.0.113.9"})
+    status, answer, _ = fetch(f"{dashboard.url()}/setup", **{header: "203.0.113.9"})
     port = dashboard.server_address[1]
     assert status == 403
     why = f"This page shows how this machine is set up, so it only answers this machine. Open it at http://localhost:{port}/setup."
-    assert why in body
+    assert answer["error"] == why
 
 
 def test_the_setup_tab_addressed_to_another_host_is_refused_and_takes_no_post(dashboard: UIServer) -> None:
@@ -609,33 +613,39 @@ def test_the_setup_tab_addressed_to_another_host_is_refused_and_takes_no_post(da
     assert fetch(f"{dashboard.url()}/setup", method="POST")[0] == 404
 
 
-def test_text_a_tool_returns_is_escaped_and_words_in_backticks_show_as_code(
+def test_text_a_tool_returns_reaches_the_page_as_it_was_written(
     dashboard: UIServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The app shows it as text, never as markup (tests/test_app_pages.py checks the page)."""
     hostile = piece(
         "<b>name</b>", "missing", "<i>label</i>", "<script>alert(1)</script> run `shed update`", "a && b"
     )
     given(monkeypatch, SetupSection("Tool <x>", "the `note`", ("detail",), [hostile]))
-    body = fetch(f"{dashboard.url()}/setup")[1]
-    assert "<script>alert(1)</script>" not in body and "<b>name</b>" not in body
-    assert "&lt;script&gt;alert(1)&lt;/script&gt; run <code>shed update</code>" in body
-    assert "<h2>Tool &lt;x&gt; <small>the <code>note</code></small></h2>" in body
-    assert 'data-copy="a &amp;&amp; b"' in body
+    section = fetch(f"{dashboard.url()}/setup")[1]["data"]["sections"][0]
+    assert (section["title"], section["note"]) == ("Tool <x>", "the `note`")
+    assert section["rows"][0] == {
+        "name": "<b>name</b>",
+        "state": "missing",
+        "label": "<i>label</i>",
+        "cells": {"detail": "<script>alert(1)</script> run `shed update`"},
+        "fix": "a && b",
+    }
 
 
 def test_a_section_without_rows_shows_its_empty_text(
     dashboard: UIServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     given(monkeypatch, SetupSection("Vault projects", "note", ("notes",), [], empty="No projects yet."))
-    assert '<div class="empty"><p>No projects yet.</p></div>' in fetch(f"{dashboard.url()}/setup")[1]
+    (section,) = fetch(f"{dashboard.url()}/setup")[1]["data"]["sections"]
+    assert section["rows"] == [] and section["empty"] == "No projects yet."
 
 
 def test_a_fix_shows_on_the_next_load_because_nothing_is_cached(dashboard: UIServer, tmp_path: Path) -> None:
-    before = fetch(f"{dashboard.url()}/setup")[1]
-    assert '<td class="key">cloudflared</td><td><span class="pill fail">missing</span>' in before
+    before = setup_rows(dashboard)["cloudflared"]
+    assert (before["state"], before["label"]) == ("missing", "missing")
     command(tmp_path / "bin", "cloudflared")
-    after = fetch(f"{dashboard.url()}/setup")[1]
-    assert '<td class="key">cloudflared</td><td><span class="pill ok">installed</span>' in after
+    after = setup_rows(dashboard)["cloudflared"]
+    assert (after["state"], after["label"]) == ("ok", "installed")
 
 
 # --- review fixes: no wrong or silent results ----------------------------------------------------------
@@ -688,9 +698,11 @@ def test_the_setup_tab_renders_a_section_a_tools_setup_py_adds(
     dashboard: UIServer, tool_with_setup: WithSetup
 ) -> None:
     tool_with_setup(dashboard.tools_dir, "kit/kit-x", SECTION_SETUP.format(title="Kit"))
-    body = fetch(f"{dashboard.url()}/setup")[1]
-    assert "<h2>Kit <small>a note</small></h2>" in body
-    assert '<td class="key">Piece</td><td><span class="pill ok">set up</span></td><td>x</td>' in body
+    kit = next(s for s in fetch(f"{dashboard.url()}/setup")[1]["data"]["sections"] if s["title"] == "Kit")
+    assert kit["note"] == "a note"
+    assert kit["rows"] == [
+        {"name": "Piece", "state": "ok", "label": "set up", "cells": {"detail": "x"}, "fix": ""}
+    ]
 
 
 # --- the one button -------------------------------------------------------------------------------
@@ -705,19 +717,12 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     return calls
 
 
-def test_the_setup_tab_has_one_button_that_opens_the_setup_in_terminal(
-    dashboard: UIServer, opened: list[Path]
-) -> None:
+def test_the_setup_button_opens_the_setup_in_terminal(dashboard: UIServer, opened: list[Path]) -> None:
     base = dashboard.url()
-    assert (
-        '<form method="post" action="/setup/run"><button class="primary" type="submit">Set up this machine'
-        in (fetch(f"{base}/setup")[1])
-    )
-    status, body, _ = fetch(f"{base}/setup/run", method="POST", Origin=base)
-    assert status == 200  # followed the 303 back to the Setup tab
+    status, answer, _ = fetch(f"{base}/setup/run", method="POST", Origin=base)
+    assert status == 200
     assert opened == [dashboard.state_dir / "setup.command"]
-    assert "Opened Terminal to set up this machine." in body
-    assert "Opened Terminal" not in fetch(f"{base}/setup")[1]  # the notice shows once
+    assert "Opened Terminal to set up this machine." in answer["notice"]
 
 
 @pytest.mark.parametrize("headers", [{}, {"Origin": "http://evil.example"}, {"Cf-Ray": "8f00"}])
@@ -726,7 +731,7 @@ def test_the_setup_button_from_another_site_or_through_a_tunnel_is_refused_and_o
 ) -> None:
     base = dashboard.url()
     sent = {"Origin": base, **headers} if "Cf-Ray" in headers else headers
-    status, body, _ = fetch(f"{base}/setup/run", method="POST", **sent)
+    status, answer, _ = fetch(f"{base}/setup/run", method="POST", **sent)
     assert status == 403
-    assert "This button sets up this machine, so it only answers this machine." in body
+    assert "This button sets up this machine, so it only answers this machine." in answer["error"]
     assert opened == []
