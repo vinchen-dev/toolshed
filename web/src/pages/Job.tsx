@@ -1,6 +1,18 @@
 import { Link } from "react-router";
+import { Card, CardContent } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAction } from "../actions";
-import { Countdown, NoticeLine, Pill, StatusPill, when } from "../kit";
+import {
+  Countdown,
+  DetailsLine,
+  Fact,
+  NoticeLine,
+  PageHeading,
+  Pill,
+  SectionCard,
+  StatusPill,
+  when,
+} from "../kit";
 import { Facts, type Json } from "../kit/RenderData";
 import { ResultView, type RunData } from "../kit/ResultView";
 import { ago, took } from "../time";
@@ -41,54 +53,57 @@ function NextRun({ data }: { data: JobData }) {
     return (
       <>
         <Pill kind="off">{`off: feature ${data.off_feature} is off`}</Pill>
-        <span>
-          <code>shed features on {data.off_feature}</code>
-        </span>
+        <code className="rounded bg-muted px-1 font-mono text-foreground text-xs">
+          shed features on {data.off_feature}
+        </code>
       </>
     );
   }
   if (!data.job.enabled) return <Pill kind="off">disabled</Pill>;
   return (
-    <span>
-      next{" "}
-      <b>
-        <Countdown due={data.next_due} />
-      </b>
-    </span>
+    <Fact label="next">
+      <Countdown due={data.next_due} />
+    </Fact>
   );
 }
+
+const HISTORY_COLUMNS = ["Run", "Started", "Status", "Took", "Summary"];
 
 function History({ job, runs }: { job: string; runs: HistoryRun[] }) {
   const now = Date.now();
   return (
-    <div className="scroll">
-      <table className="data">
-        <tbody>
-          <tr>
-            <th>run</th>
-            <th>started</th>
-            <th>status</th>
-            <th>took</th>
-            <th>summary</th>
-          </tr>
-          {runs.map((run) => (
-            <tr key={run.id}>
-              <td>
-                <Link to={`/jobs/${job}/runs/${run.id}`} title={when(run.started)}>
-                  {ago(run.started, now)}
-                </Link>
-              </td>
-              <td>{when(run.started)}</td>
-              <td>
-                <StatusPill latest={run} />
-              </td>
-              <td className="num">{took(run.duration_ms)}</td>
-              <td>{run.summary}</td>
-            </tr>
+    <Table className="text-[13.5px]">
+      <TableHeader className="bg-muted/50">
+        <TableRow>
+          {HISTORY_COLUMNS.map((name) => (
+            <TableHead key={name} className="h-9 px-3 text-muted-foreground text-xs first:pl-4 last:pr-4">
+              {name}
+            </TableHead>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </TableRow>
+      </TableHeader>
+      <TableBody className="[&_td]:px-3 [&_td]:py-2 [&_td:first-child]:pl-4 [&_td:last-child]:pr-4">
+        {runs.map((run) => (
+          <TableRow key={run.id}>
+            <TableCell>
+              <Link
+                to={`/jobs/${job}/runs/${run.id}`}
+                title={when(run.started)}
+                className="font-medium underline-offset-2 hover:underline"
+              >
+                {ago(run.started, now)}
+              </Link>
+            </TableCell>
+            <TableCell className="text-muted-foreground tabular-nums">{when(run.started)}</TableCell>
+            <TableCell>
+              <StatusPill latest={run} />
+            </TableCell>
+            <TableCell className="text-right tabular-nums">{took(run.duration_ms)}</TableCell>
+            <TableCell className="min-w-64 whitespace-normal">{run.summary}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 
@@ -97,62 +112,66 @@ export function Job({ data }: { data: JobData }) {
   const { notice, run } = useAction();
   const { job, latest } = data;
   const { name, args, ...settings } = job;
+  const note = data.running ? "Running now. This page updates when it finishes." : data.notice;
   return (
     <>
-      <h1>
-        {name} <StatusPill latest={latest} running={data.running} />
-      </h1>
-      <div className="meta">
-        <span>
-          tool <b>{job.tool}</b>
-        </span>
-        <span>
-          every <b>{job.every}</b>
-        </span>
+      <PageHeading title={name}>
+        <StatusPill latest={latest} running={data.running} />
+      </PageHeading>
+      <DetailsLine label="Job details">
+        <Fact label="tool">{job.tool}</Fact>
+        <Fact label="every">{job.every}</Fact>
         {data.view && (
-          <span>
-            <Link to={`/view/${name}`}>{data.view} page</Link>
-          </span>
+          <Link to={`/view/${name}`} className="text-foreground underline underline-offset-2">
+            {data.view} page
+          </Link>
         )}
         {latest && (
           <span title={when(latest.started)}>
-            last run <b>{ago(latest.started, Date.now())}</b> ({took(latest.duration_ms)})
+            last run <b className="font-semibold text-foreground">{ago(latest.started, Date.now())}</b> (
+            {took(latest.duration_ms)})
           </span>
         )}
         <NextRun data={data} />
-        <RunNow job={name} run={run} />
-      </div>
-      <NoticeLine notice={notice} />
-      {data.running ? (
-        <p className="notice">Running now. This page updates when it finishes.</p>
-      ) : (
-        data.notice && <p className="notice">{data.notice}</p>
-      )}
-      {latest === null ? (
-        <div className="empty">
-          <p>
-            No run recorded yet. Press <b>Run now</b>, or wait for the scheduler.
-          </p>
+        <div className="ml-auto">
+          <RunNow job={name} run={run} />
         </div>
+      </DetailsLine>
+      <NoticeLine notice={notice} />
+      <NoticeLine notice={note ? { text: note, error: false } : null} />
+      {latest === null ? (
+        <Card className="mb-5">
+          <CardContent>
+            <p className="text-muted-foreground">
+              No run recorded yet. Press <b className="font-semibold text-foreground">Run now</b>, or wait for
+              the scheduler.
+            </p>
+          </CardContent>
+        </Card>
       ) : (
         <>
-          <h2>
-            Latest result <small>{when(latest.started)}</small>
-          </h2>
-          <ResultView run={latest} />
-          <h2>
-            History <small>{data.runs} runs</small>
-          </h2>
-          <History job={name} runs={data.history} />
+          <SectionCard title="Latest result" note={when(latest.started)}>
+            <ResultView run={latest} />
+          </SectionCard>
+          <SectionCard title="History" note={`${data.runs} runs`} flush>
+            <History job={name} runs={data.history} />
+          </SectionCard>
         </>
       )}
-      <h2>Settings</h2>
-      <Facts values={settings} />
-      <h4>args</h4>
-      {Object.keys(args).length > 0 ? <Facts values={args} /> : <p className="muted">none</p>}
-      <p className="muted">
-        Edit <code>{data.cron_file}</code> to change these; the scheduler reads it on every tick.
-      </p>
+      <SectionCard title="Settings">
+        <Facts values={settings} />
+        <h3 className="mt-4 font-medium text-muted-foreground text-xs">args</h3>
+        {Object.keys(args).length > 0 ? (
+          <Facts values={args} />
+        ) : (
+          <p className="my-2 text-muted-foreground">none</p>
+        )}
+        <p className="mt-3 text-muted-foreground">
+          Edit{" "}
+          <code className="rounded bg-muted px-1 font-mono text-foreground text-xs">{data.cron_file}</code> to
+          change these; the scheduler reads it on every tick.
+        </p>
+      </SectionCard>
     </>
   );
 }

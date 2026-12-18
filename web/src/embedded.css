@@ -1,61 +1,33 @@
-@font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap;
-             src: url(/static/inter.woff2) format("woff2");
-             unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-                            U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-:root, :root[data-theme="light"] { color-scheme: light;
+/* The old stylesheet, confined to `.embedded` (the tool views and pages the server still builds), with a last layer
+   that undoes Tailwind's reset there so they look as before the restyle. Delete it when the last tool is ported. */
+.embedded { color-scheme: light;
   --bg: #fafafa; --surface: #ffffff; --surface-2: #f4f4f5; --text: #18181b; --muted: #6b6b76;
   --line: #e4e4e7; --line-strong: #d4d4d8; --accent: #5e6ad2; --accent-strong: #4f5bc4; --accent-bg: #eef0fb;
   --on-accent: #ffffff; --ok: #15803d; --ok-bg: #dcfce7; --fail: #b91c1c; --fail-bg: #fee2e2;
   --warn: #b45309; --warn-bg: #fef3c7;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .05); --shadow-2: 0 4px 14px rgba(0, 0, 0, .08);
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 24px; --s8: 32px; --radius: 8px;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text); caret-color: var(--accent); -webkit-font-smoothing: antialiased;
+  font: 13.5px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; font-feature-settings: "cv11", "ss01"; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .embedded { color-scheme: dark;
   --bg: #09090b; --surface: #121214; --surface-2: #1c1c1f; --text: #ededf0; --muted: #8b8b93;
   --line: #232326; --line-strong: #2e2e32; --accent: #7c86ff; --accent-strong: #929aff; --accent-bg: #7c86ff1f;
   --on-accent: #0b0b14; --ok: #4ade80; --ok-bg: #14532d55; --fail: #f87171; --fail-bg: #7f1d1d55;
   --warn: #fbbf24; --warn-bg: #78350f55;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .5); --shadow-2: 0 4px 14px rgba(0, 0, 0, .5); } }
-:root[data-theme="dark"] { color-scheme: dark;
+:root[data-theme="dark"] .embedded { color-scheme: dark;
   --bg: #09090b; --surface: #121214; --surface-2: #1c1c1f; --text: #ededf0; --muted: #8b8b93;
   --line: #232326; --line-strong: #2e2e32; --accent: #7c86ff; --accent-strong: #929aff; --accent-bg: #7c86ff1f;
   --on-accent: #0b0b14; --ok: #4ade80; --ok-bg: #14532d55; --fail: #f87171; --fail-bg: #7f1d1d55;
   --warn: #fbbf24; --warn-bg: #78350f55;
   --shadow-1: 0 1px 2px rgba(0, 0, 0, .5); --shadow-2: 0 4px 14px rgba(0, 0, 0, .5); }
+
+.embedded {
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--line-strong); border: 3px solid transparent; border-radius: 8px; background-clip: padding-box; }
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
-html { scroll-behavior: smooth; }
-body { margin: 0; background: var(--bg); color: var(--text); caret-color: var(--accent); -webkit-font-smoothing: antialiased;
-       font: 13.5px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; font-feature-settings: "cv11", "ss01"; }
-main { max-width: 1440px; margin: 0 auto; padding: var(--s4) var(--s6) var(--s8); }
-nav, .strip { padding-left: max(var(--s6), calc((100% - 1440px) / 2 + var(--s6))); padding-right: max(var(--s6), calc((100% - 1440px) / 2 + var(--s6))); }
-nav { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 0 var(--s1); align-items: stretch; min-height: 48px;
-      border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: blur(10px); }
-nav a { display: inline-flex; align-items: center; color: var(--muted); text-decoration: none; padding: 0 var(--s3); margin: 0;
-        border-bottom: 2px solid transparent; transition: color .15s, border-color .15s; }
-nav a:hover { color: var(--text); }
-nav a[aria-current] { color: var(--text); border-bottom-color: var(--accent); }
-nav .brand { color: var(--text); font-weight: 600; font-size: 14px; gap: 8px; padding-left: 0; margin-right: 0; border-bottom: 0; letter-spacing: -.01em; }
-nav .brand svg { width: 18px; height: 18px; }
-nav .version { align-self: center; margin-right: var(--s3); padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px;
-               font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-nav .right { margin-left: auto; display: inline-flex; align-items: center; gap: var(--s3); color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
-button.theme { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; min-height: 0; padding: 0; color: var(--muted); }
-button.theme:hover { color: var(--text); }
-.strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); padding-top: 7px; padding-bottom: 7px;
-         border-bottom: 1px solid var(--line); background: var(--surface); font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.strip b { color: var(--text); font-weight: 600; }
-.strip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 18%, transparent); color: var(--muted); }
-.strip.ok .dot { background: var(--ok); color: var(--ok); } .strip.fail .dot { background: var(--fail); color: var(--fail); }
-.strip.running .dot { background: var(--warn); color: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
-.strip.warn .dot { background: var(--warn); color: var(--warn); } .strip.warn b { color: var(--warn); }
-.strip.fail b { color: var(--fail); }
-@media (max-width: 640px) { main { padding: var(--s3) var(--s4) var(--s6); } nav, .strip { padding-left: var(--s4); padding-right: var(--s4); }
-                            nav { min-height: 44px; } nav a { padding: 0 var(--s2); } nav .version { margin-right: var(--s1); }
-                            nav .right { margin-left: 0; width: 100%; padding: 6px 0 8px; }
-                            .strip { font-size: 12.5px; gap: var(--s1) var(--s3); } .strip b { flex-basis: calc(100% - 20px); } .scroll { max-height: none; } }
 h1 { font-size: 18px; font-weight: 600; letter-spacing: -.012em; margin: var(--s2) 0 var(--s1); }
 h1 small { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: var(--s1); letter-spacing: 0; }
 h2 { font-size: 14px; font-weight: 600; letter-spacing: -.005em; margin: var(--s6) 0 var(--s2); }
@@ -70,8 +42,8 @@ h4 { font-size: 12.5px; font-weight: 600; margin: var(--s3) 0 var(--s1); color: 
 .tabs .badge { padding: 0 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2);
                font-size: 11.5px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 small, .muted { color: var(--muted); font-weight: normal; }
-a { color: inherit; } main a { text-decoration-color: var(--line-strong); text-underline-offset: 3px; transition: text-decoration-color .15s; }
-main a:hover { text-decoration-color: currentColor; }
+a { color: inherit; text-decoration-color: var(--line-strong); text-underline-offset: 3px; transition: text-decoration-color .15s; }
+a:hover { text-decoration-color: currentColor; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px 1px 7px; border-radius: 999px; font-size: 11.5px;
         font-weight: 600; white-space: nowrap; vertical-align: middle; line-height: 1.6; letter-spacing: .01em; }
@@ -79,10 +51,9 @@ main a:hover { text-decoration-color: currentColor; }
 .pill.ok { color: var(--ok); background: var(--ok-bg); }
 .pill.fail { color: var(--fail); background: var(--fail-bg); }
 .pill.running { color: var(--warn); background: var(--warn-bg); }
-.pill.running::before { animation: pulse 1.2s ease-in-out infinite; }
+.pill.running::before { animation: embedded-pulse 1.2s ease-in-out infinite; }
 .pill.never, .pill.off { color: var(--muted); background: var(--surface-2); }
 .pill.warn { color: var(--warn); background: var(--warn-bg); }
-@keyframes pulse { 50% { opacity: .25; } }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--s3); }
 .card { border: 1px solid var(--line); border-radius: 10px; padding: var(--s3) var(--s4); background: var(--surface); box-shadow: var(--shadow-1);
         transition: border-color .15s, box-shadow .15s; }
@@ -199,5 +170,15 @@ details.group > summary:focus-visible { outline-offset: -2px; border-radius: 10p
 .group-row .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .group-row .time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .copyable h4 { display: flex; align-items: center; }
-@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; }
-                                          *, ::before, ::after { transition: none !important; animation: none !important; } }
+@media (max-width: 640px) { .scroll { max-height: none; } }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } }
+}
+@keyframes embedded-pulse { 50% { opacity: .25; } }
+
+/* Inside an embedded page, whatever the rules above leave unset falls back to the browser's default, as before
+   Tailwind; the unlayered rules above still win. SVG content is left out, since `revert` would drop its fill and
+   geometry attributes. */
+@layer embedded {
+  .embedded :not(svg *), .embedded :not(svg *)::before, .embedded :not(svg *)::after,
+  .embedded :not(svg *)::placeholder { all: revert; }
+}

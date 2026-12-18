@@ -3,7 +3,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { Layout } from "./Layout";
-import "./styles.css";
+import "./app.css";
+import "./embedded.css";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const root = document.getElementById("root");

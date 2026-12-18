@@ -1,0 +1,123 @@
+/* The dashboard's look: Tailwind and the shadcn/ui tokens. The old stylesheet (embedded.css) applies only inside
+   embedded pages; its `embedded` layer comes last so it can undo Tailwind's reset there. */
+@layer theme, base, components, utilities, embedded;
+
+@import "tailwindcss" source(none);
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@source "./";
+@source "../../tools/**/*.tsx";
+
+@font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap;
+             src: url(/static/inter.woff2) format("woff2");
+             unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+                            U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
+/* Dark applies when chosen, or when nothing is chosen and the Mac is dark; a light choice wins over a dark Mac. */
+@custom-variant dark {
+  &:where([data-theme="dark"], [data-theme="dark"] *) { @slot; }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) { @slot; }
+  }
+}
+
+/* Each token is a light-dark() pair, so `color-scheme` alone switches the theme. */
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+:root {
+  --background: light-dark(#ffffff, #09090b);
+  --foreground: light-dark(#09090b, #fafafa);
+  --card: light-dark(#ffffff, #09090b);
+  --card-foreground: light-dark(#09090b, #fafafa);
+  --popover: light-dark(#ffffff, #0e0e10);
+  --popover-foreground: light-dark(#09090b, #fafafa);
+  --primary: light-dark(#18181b, #fafafa);
+  --primary-foreground: light-dark(#fafafa, #18181b);
+  --secondary: light-dark(#f4f4f5, #1f1f23);
+  --secondary-foreground: light-dark(#18181b, #fafafa);
+  --muted: light-dark(#f4f4f5, #1f1f23);
+  --muted-foreground: light-dark(#65656e, #a1a1aa);
+  --accent: light-dark(#f4f4f5, #1f1f23);
+  --accent-foreground: light-dark(#18181b, #fafafa);
+  --destructive: light-dark(#b91c1c, #f87171);
+  --border: light-dark(#e4e4e7, #27272a);
+  --input: light-dark(#e4e4e7, #27272a);
+  --ring: light-dark(#71717a, #a1a1aa);
+  --sidebar: light-dark(#fafafa, #0e0e10);
+  --sidebar-foreground: light-dark(#09090b, #fafafa);
+  --sidebar-primary: light-dark(#18181b, #fafafa);
+  --sidebar-primary-foreground: light-dark(#fafafa, #18181b);
+  --sidebar-accent: light-dark(#f4f4f5, #1f1f23);
+  --sidebar-accent-foreground: light-dark(#18181b, #fafafa);
+  --sidebar-border: light-dark(#e4e4e7, #27272a);
+  --sidebar-ring: light-dark(#71717a, #a1a1aa);
+  /* State colours, for meaning only: ok, failed, running. */
+  --ok: light-dark(#15803d, #4ade80);
+  --ok-wash: light-dark(#dcfce7, rgb(20 83 45 / 60%));
+  --fail: light-dark(#b91c1c, #f87171);
+  --fail-wash: light-dark(#fee2e2, rgb(127 29 29 / 40%));
+  --run: light-dark(#b45309, #fbbf24);
+  --run-wash: light-dark(#fef3c7, rgb(120 53 15 / 40%));
+  --bar-fail: light-dark(#dc2626, #f87171);
+  --radius: 10px;
+}
+
+@theme inline {
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-heading: var(--font-sans);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-ok: var(--ok);
+  --color-ok-wash: var(--ok-wash);
+  --color-fail: var(--fail);
+  --color-fail-wash: var(--fail-wash);
+  --color-run: var(--run);
+  --color-run-wash: var(--run-wash);
+  --color-bar-fail: var(--bar-fail);
+  /* Controls (rounded-md, rounded-lg) are 6px; cards and dialogs (rounded-xl) 10px. */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 6px;
+  --radius-xl: var(--radius);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html { @apply font-sans; }
+  body {
+    @apply bg-background text-foreground;
+    font-size: 13.5px;
+    line-height: 1.5;
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after { transition: none !important; animation: none !important; }
+  }
+}

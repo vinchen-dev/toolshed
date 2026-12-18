@@ -3,6 +3,16 @@
  * src/shed/ui.py followed, so a result reads the same as before.
  */
 import type { ReactNode } from "react";
+import {
+  Table as DataTable,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { cn } from "@/lib/utils";
+import { FRAME_HEAD, TableFrame } from ".";
 
 export type Json = null | string | number | boolean | Json[] | { [key: string]: Json };
 
@@ -68,19 +78,23 @@ function Cell({ value }: { value: Json }): ReactNode {
       : Object.entries(value)
           .map(([k, v]) => `${title(k)} ${formatScalar(v as Scalar)}`)
           .join(", ");
-    return joined || <span className="muted">none</span>;
+    return joined || <span className="text-muted-foreground">none</span>;
   }
   const text = JSON.stringify(value);
-  return <code>{text.slice(0, 80) + (text.length > 80 ? "..." : "")}</code>;
+  return (
+    <code className="rounded bg-muted px-1 font-mono text-xs">
+      {text.slice(0, 80) + (text.length > 80 ? "..." : "")}
+    </code>
+  );
 }
 
 export function Facts({ values }: { values: { [key: string]: Json } }) {
   return (
-    <dl className="facts">
+    <dl className="my-2 flex flex-wrap gap-x-6 gap-y-1">
       {Object.entries(values).map(([key, value]) => (
-        <div key={key}>
-          <dt>{title(key)}</dt>
-          <dd>
+        <div key={key} className="flex min-w-0 gap-1.5">
+          <dt className="shrink-0 text-muted-foreground">{title(key)}</dt>
+          <dd className="min-w-0 font-medium tabular-nums wrap-anywhere">
             <Cell value={value} />
           </dd>
         </div>
@@ -89,39 +103,51 @@ export function Facts({ values }: { values: { [key: string]: Json } }) {
   );
 }
 
-function Table({ rows }: { rows: { [key: string]: Json }[] }) {
+/** Rows of simple values as a table that scrolls inside its frame, its header kept in view. */
+function Rows({ rows }: { rows: { [key: string]: Json }[] }) {
   const columns: string[] = [];
   for (const row of rows) for (const key of Object.keys(row)) if (!columns.includes(key)) columns.push(key);
   return (
-    <div className="scroll">
-      <table className="data">
-        <tbody>
-          <tr>
+    <TableFrame>
+      <DataTable className="text-[13px]">
+        <TableHeader>
+          <TableRow>
             {columns.map((column) => (
-              <th key={column}>{title(column)}</th>
+              <TableHead key={column} className={FRAME_HEAD}>
+                {title(column)}
+              </TableHead>
             ))}
-          </tr>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((row, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: result rows have no id of their own
-            <tr key={i}>
+            <TableRow key={i}>
               {columns.map((column) => {
                 const value = row[column] ?? null;
                 return (
-                  <td key={column} className={typeof value === "number" ? "num" : undefined}>
+                  <TableCell
+                    key={column}
+                    className={cn(
+                      "px-3 py-1.5 align-top whitespace-normal",
+                      typeof value === "number" && "text-right tabular-nums",
+                    )}
+                  >
                     <Cell value={value} />
-                  </td>
+                  </TableCell>
                 );
               })}
-            </tr>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </TableBody>
+      </DataTable>
+    </TableFrame>
   );
 }
 
 export function RenderData({ value, depth = 0 }: { value: Json; depth?: number }): ReactNode {
   const Heading = depth === 0 ? "h3" : "h4";
+  const heading = depth === 0 ? "font-semibold text-sm" : "font-medium text-[13px]";
   if (isScalar(value)) {
     return (
       <p>
@@ -130,16 +156,16 @@ export function RenderData({ value, depth = 0 }: { value: Json; depth?: number }
     );
   }
   if (Array.isArray(value)) {
-    if (value.length === 0) return <p className="muted">none</p>;
+    if (value.length === 0) return <p className="text-muted-foreground">none</p>;
     if (value.every(isObject)) {
       const items = value as { [key: string]: Json }[];
-      if (items.every((item) => Object.values(item).every(isSimple))) return <Table rows={items} />;
+      if (items.every((item) => Object.values(item).every(isSimple))) return <Rows rows={items} />;
       return items.map((item, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: result items have no id of their own
-        <section className="item" key={i}>
-          <Heading>{itemTitle(item, i)}</Heading>
+        <article className="mt-2 mb-4 border-l-2 pl-3" key={i}>
+          <Heading className={heading}>{itemTitle(item, i)}</Heading>
           <RenderData value={item} depth={depth + 1} />
-        </section>
+        </article>
       ));
     }
     if (value.every(isScalar)) {
@@ -159,18 +185,18 @@ export function RenderData({ value, depth = 0 }: { value: Json; depth?: number }
     <>
       {simple.length > 0 && <Facts values={Object.fromEntries(simple)} />}
       {nested.map(([key, item]) => (
-        <div className="block" key={key}>
-          <Heading>
+        <section className="mt-2 mb-4" key={key}>
+          <Heading className={heading}>
             {title(key)}
             {Array.isArray(item) && (
               <>
                 {" "}
-                <small>{item.length}</small>
+                <small className="font-normal text-muted-foreground text-xs">{item.length}</small>
               </>
             )}
           </Heading>
           <RenderData value={item} depth={depth + 1} />
-        </div>
+        </section>
       ))}
     </>
   );

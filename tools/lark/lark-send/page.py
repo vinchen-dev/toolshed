@@ -20,6 +20,7 @@ from . import settings
 from .tool import client_module, login_module
 
 TITLE = "Lark messages"
+ICON = "message-square"
 TAB = "Send list"
 SUBTITLE = "what the personal bot posts, and what you are tracking"
 ROUTE = "/page/lark-send"

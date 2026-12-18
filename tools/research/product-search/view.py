@@ -14,6 +14,7 @@ from shed.ui import esc, when
 from .tool import ProductSearch
 
 TITLE = "Price watch"
+ICON = "tag"
 MAX_ROWS = 300
 
 

@@ -30,6 +30,7 @@ from .models import (
 )
 
 TITLE = "Agents"
+ICON = "bot"
 SHOW = ("all", "attention", "working", "idle")
 COLUMNS = (
     "State",

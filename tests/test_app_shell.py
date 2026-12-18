@@ -5,10 +5,10 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
-from playwright.sync_api import Page, Route, expect
+from playwright.sync_api import Locator, Page, Route, expect
 
 from shed.cron import RunRecord
 from shed.ui import UIServer
@@ -70,10 +70,18 @@ def record_run(server: UIServer, *, ok: bool = True) -> None:
     server.store.save(run, keep=50)
 
 
-def open_app(page: Page, server: UIServer, address: str) -> None:
+def open_app(page: Page, server: UIServer, address: str, *, ready: str = "#version") -> None:
+    """Open an address and wait for the app (for `ready` at phone width, where the version is in the menu)."""
     page.goto(f"{server.url()}{address}")
-    expect(page.locator("#version")).to_have_text(re.compile(r"^v\d"))
+    if ready == "#version":
+        expect(page.locator("#version")).to_have_text(re.compile(r"^v\d"))
+    else:
+        expect(page.locator(ready).first).to_be_attached()
     page.evaluate("window.__still = true")
+
+
+def sidebar(page: Page) -> Locator:
+    return page.get_by_role("navigation", name="Main")
 
 
 def refreshed(page: Page, server: UIServer) -> None:
@@ -85,15 +93,15 @@ def same_document(page: Page) -> bool:
     return page.evaluate("window.__still === true")
 
 
-def test_the_nav_view_links_and_history_change_the_page_without_loading_a_new_document(
+def test_the_sidebar_trail_view_links_and_history_change_the_page_without_loading_a_new_document(
     app_server: UIServer, browser_page: Page
 ) -> None:
     page = browser_page
     with_view(app_server)
     open_app(page, app_server, "/")
-    nav = page.locator("nav")
+    nav = sidebar(page)
     expect(nav.get_by_role("link", name="Jobs")).to_have_attribute("aria-current", "page")
-    assert nav.locator("a:not(.brand)").all_inner_texts()[:4] == ["Jobs", "Tools", "Tunnels", "Setup"]
+    assert nav.get_by_role("link").all_inner_texts()[:4] == ["Jobs", "Tools", "Tunnels", "Setup"]
 
     nav.get_by_role("link", name="Tools").click()
     expect(page).to_have_url(f"{app_server.url()}/tools")
@@ -112,13 +120,19 @@ def test_the_nav_view_links_and_history_change_the_page_without_loading_a_new_do
     expect(page).to_have_url(f"{app_server.url()}/tools")
     page.go_forward()
     expect(page.locator(".window")).to_have_text("window 6 h, 0 runs")
+
+    nav.get_by_role("link", name="Jobs").click()
+    page.locator('main a[href="/jobs/echo"]').first.click()
+    expect(page).to_have_url(f"{app_server.url()}/jobs/echo")
+    page.get_by_role("navigation", name="breadcrumb").get_by_role("link", name="Jobs").click()
+    expect(page).to_have_url(f"{app_server.url()}/")
     assert same_document(page)
 
 
 def test_a_tab_marks_its_hubs_nav_link(app_server: UIServer, browser_page: Page) -> None:
     with_tabs(app_server)
     open_app(browser_page, app_server, "/page/zeta-x")
-    expect(browser_page.locator('nav a[href="/page/echo-x"]')).to_have_attribute("aria-current", "page")
+    expect(sidebar(browser_page).locator('a[href="/page/echo-x"]')).to_have_attribute("aria-current", "page")
     expect(browser_page.locator(".tabs .badge")).to_have_text("3")
 
 
@@ -172,20 +186,38 @@ def test_an_unknown_address_is_not_found_with_the_nav_and_a_tool_link_opens_its_
     open_app(browser_page, app_server, "/no/such/page")
     expect(browser_page.locator("main h1")).to_have_text("Not found")
     expect(browser_page.locator("main p")).to_have_text("/no/such/page")
-    expect(browser_page.locator("nav").get_by_role("link", name="Jobs")).to_be_visible()
+    expect(sidebar(browser_page).get_by_role("link", name="Jobs")).to_be_visible()
 
     open_app(browser_page, app_server, "/tools#tool-echo-x")
     expect(browser_page.locator("details#tool-echo-x")).to_have_attribute("open", "")
+
+
+def test_a_page_this_machine_only_answers_is_forbidden_inside_the_shell_with_where_to_open_it(
+    app_server: UIServer, browser_page: Page
+) -> None:
+    where = "http://127.0.0.1:8765/setup"
+    refusal = {
+        "error": f"The Setup tab shows this machine, so it only answers this machine. Open it at {where}."
+    }
+    browser_page.route(
+        "**/api/ui/setup", lambda route: route.fulfill(status=403, json={**refusal, "local_url": where})
+    )
+    open_app(browser_page, app_server, "/setup")
+
+    expect(browser_page.locator("main h1")).to_have_text("Forbidden")
+    expect(browser_page.locator("main p")).to_have_text(refusal["error"])
+    expect(browser_page.get_by_role("navigation", name="breadcrumb")).to_contain_text("Forbidden")
+    expect(sidebar(browser_page).get_by_role("link", name="Setup")).to_be_visible()
 
 
 def test_a_run_recorded_while_a_page_is_open_shows_without_a_reload(
     app_server: UIServer, browser_page: Page
 ) -> None:
     open_app(browser_page, app_server, "/")
-    expect(browser_page.locator("#strip b")).to_have_text("1 of 1 not run yet")
+    expect(browser_page.locator("#status-box [role=status]")).to_have_text("1 of 1 not run yet")
     record_run(app_server)
-    expect(browser_page.locator("#strip b")).to_have_text("All healthy", timeout=REFRESH)
-    expect(browser_page.locator("main .pill.ok").first).to_be_visible()
+    expect(browser_page.locator("#status-box [role=status]")).to_have_text("All healthy", timeout=REFRESH)
+    expect(browser_page.locator("main [data-kind=ok]").first).to_be_visible()
     assert same_document(browser_page)
 
 
@@ -201,6 +233,24 @@ def test_an_embedded_page_is_not_replaced_while_a_field_in_it_has_the_cursor(
     expect(field).to_have_value("half typed")
     expect(browser_page.locator(".window")).to_have_text("window 6 h, 0 runs")
     browser_page.locator("main h1").click()  # the cursor leaves the field
+    expect(browser_page.locator(".window")).to_have_text("window 6 h, 1 runs")
+
+
+def test_an_embedded_page_waits_while_a_dialog_is_open_and_updates_once_it_closes(
+    app_server: UIServer, browser_page: Page
+) -> None:
+    with_view(app_server)
+    browser_page.set_viewport_size({"width": 390, "height": 844})
+    open_app(browser_page, app_server, "/view/echo", ready="main .window")
+    browser_page.get_by_role("button", name="Open menu").click()  # the menu is a dialog at phone width
+    expect(browser_page.get_by_role("dialog")).to_be_visible()
+
+    record_run(app_server)  # the view's HTML changes with the runs it shows
+    refreshed(browser_page, app_server)  # the new HTML has arrived and waits for the dialog
+    expect(browser_page.locator(".window")).to_have_text("window 6 h, 0 runs")
+
+    browser_page.keyboard.press("Escape")
+    expect(browser_page.get_by_role("dialog")).to_have_count(0)
     expect(browser_page.locator(".window")).to_have_text("window 6 h, 1 runs")
 
 
@@ -226,7 +276,7 @@ def test_the_next_run_counts_down_every_second(app_server: UIServer, browser_pag
     record_run(app_server)
     browser_page.clock.install(time=NOW + timedelta(seconds=10))
     open_app(browser_page, app_server, "/")
-    countdown = browser_page.locator("#strip .countdown")
+    countdown = browser_page.locator("#status-box .countdown")
     expect(countdown).to_have_text("in 59 min 50 s")
     browser_page.clock.run_for(61_000)
     expect(countdown).to_have_text("in 58 min 49 s")
@@ -236,19 +286,30 @@ def test_a_failed_refresh_keeps_the_page_and_it_catches_up_when_the_dashboard_an
     app_server: UIServer, browser_page: Page
 ) -> None:
     open_app(browser_page, app_server, "/")
-    strip = browser_page.locator("#strip b")
+    strip = browser_page.locator("#status-box [role=status]")
     expect(strip).to_have_text("1 of 1 not run yet")
+    trail = browser_page.get_by_role("navigation", name="breadcrumb")
+    expect(trail).to_contain_text("Jobs")
+    trail.evaluate(  # remembers whether the trail ever names a problem while the refresh fails
+        "nav => new MutationObserver(() => {"
+        " if (/Error/.test(nav.textContent)) window.__trailFailed = true;"
+        " }).observe(nav, { subtree: true, childList: true, characterData: true })"
+    )
     browser_page.route("**/api/ui/**", lambda route: route.abort())  # the stamp still answers
     with browser_page.expect_event("requestfailed", lambda req: "/api/ui/" in req.url, timeout=REFRESH):
         record_run(app_server)  # the stamp changes, so the page asks for its data again, and that fails
     expect(strip).to_have_text("1 of 1 not run yet")
-    expect(browser_page.locator("main article.card .pill")).to_have_text("never run")
+    expect(browser_page.locator("main tbody [data-slot=badge]")).to_have_text("never run")
     expect(browser_page.get_by_text("The dashboard is not answering.")).to_have_count(0)
 
     browser_page.unroute("**/api/ui/**")
     record_run(app_server)  # the stamp changes again, and now the page can follow it
     expect(strip).to_have_text("All healthy", timeout=REFRESH)
-    expect(browser_page.locator("main article.card .pill")).to_have_text("ok")
+    expect(browser_page.locator("main tbody [data-slot=badge]")).to_have_text("ok")
+    expect(trail).to_contain_text("Jobs")
+    assert not browser_page.evaluate("window.__trailFailed === true"), (
+        "the trail kept the page's name throughout"
+    )
 
 
 def newer_build(route: Route) -> None:
@@ -279,9 +340,23 @@ def test_a_new_build_waits_while_a_field_has_the_cursor_and_loads_at_the_next_na
 
     browser_page.unroute("**/api/ui/shell")
     with browser_page.expect_navigation():
-        browser_page.locator("nav").get_by_role("link", name="Tools").click()
+        sidebar(browser_page).get_by_role("link", name="Tools").click()
     expect(browser_page.locator("#tool-echo-x")).to_be_attached()
     assert not same_document(browser_page)
+
+
+def test_a_new_build_waits_while_a_dialog_is_open(app_server: UIServer, browser_page: Page) -> None:
+    browser_page.set_viewport_size({"width": 390, "height": 844})
+    open_app(browser_page, app_server, "/", ready="#status-box")
+    browser_page.get_by_role("button", name="Open menu").click()  # the menu is a dialog at phone width
+    expect(browser_page.get_by_role("dialog")).to_be_visible()
+    browser_page.route("**/api/ui/shell", newer_build)
+
+    record_run(app_server)
+    refreshed(browser_page, app_server)
+
+    expect(browser_page.get_by_role("dialog")).to_be_visible()
+    assert same_document(browser_page), "nothing is reloaded under an open dialog"
 
 
 def test_saving_on_an_embedded_tool_page_shows_its_notice_once_under_the_tabs(
@@ -293,38 +368,92 @@ def test_saving_on_an_embedded_tool_page_shows_its_notice_once_under_the_tabs(
     browser_page.locator('input[name="value"]').fill("hello")
     browser_page.get_by_role("button", name="Save").click()
 
-    notice = browser_page.locator("main p.summary")
+    notice = browser_page.locator("main [data-slot=alert][role=status]")
     expect(notice).to_have_text("saved hello")
     expect(browser_page.locator(".saved")).to_have_text("saved: hello, q -")
-    order = browser_page.locator("main .tabs, main p.summary, main .saved")
-    assert order.evaluate_all("els => els.map(e => e.className)") == ["tabs", "summary", "saved"]
+    order = browser_page.locator("main .tabs, main [data-slot=alert][role=status], main .saved")
+    assert order.evaluate_all("els => els.map(e => e.className.split(' ')[0])") == [
+        "tabs",
+        "group/alert",
+        "saved",
+    ]
 
     browser_page.locator('input[name="value"]').fill("bad")
     browser_page.get_by_role("button", name="Save").click()
-    expect(browser_page.locator("main p.error")).to_have_text("that value is refused")
+    expect(browser_page.locator("main [role=alert]")).to_have_text("that value is refused")
     expect(notice).to_have_count(0)
 
     browser_page.locator('input[name="q"]').fill("x")
     browser_page.get_by_role("button", name="Go").click()
     expect(browser_page).to_have_url(f"{app_server.url()}/page/echo-x?q=x")
     expect(browser_page.locator(".saved")).to_have_text("saved: hello, q x")
-    expect(browser_page.locator("main p.error")).to_have_count(0)  # shown once: gone on the next page
+    expect(browser_page.locator("main [role=alert]")).to_have_count(0)  # shown once: gone on the next page
     assert same_document(browser_page)
 
 
-def test_the_theme_cycles_and_is_remembered_across_a_reload(app_server: UIServer, browser_page: Page) -> None:
+@pytest.mark.parametrize(("system", "other"), [("light", "dark"), ("dark", "light")])
+def test_each_theme_press_shows_the_other_look_and_the_macs_own_look_follows_the_mac_again(
+    app_server: UIServer, browser_page: Page, system: Literal["light", "dark"], other: str
+) -> None:
+    browser_page.emulate_media(color_scheme=system)
     open_app(browser_page, app_server, "/")
     theme = browser_page.get_by_role("button", name="Switch theme")
     root = browser_page.locator("html")
+    page = browser_page.locator("[data-slot=sidebar-inset]")
+    look = {"light": WHITE, "dark": NEAR_BLACK}
+    expect(page).to_have_css("background-color", look[system])
     theme.click()
-    expect(root).to_have_attribute("data-theme", "light")
-    theme.click()
-    expect(root).to_have_attribute("data-theme", "dark")
+    expect(root).to_have_attribute("data-theme", other)
+    expect(page).to_have_css("background-color", look[other])
     browser_page.reload()
-    expect(root).to_have_attribute("data-theme", "dark")
-    expect(theme).to_have_attribute("title", "Theme: dark")
-    theme.click()
+    expect(root).to_have_attribute("data-theme", other)
+    expect(theme).to_have_attribute("title", f"Theme: {other}")
+    theme.click()  # back to the Mac's own look, so the choice is dropped and the page follows the Mac
     expect(root).not_to_have_attribute("data-theme", re.compile(".*"))
+    expect(page).to_have_css("background-color", look[system])
+    assert browser_page.evaluate("localStorage.getItem('shed-theme')") is None
+    theme.click()
+    expect(page).to_have_css("background-color", look[other])
+
+
+def test_a_saved_theme_that_matches_the_mac_still_changes_on_the_first_press(
+    app_server: UIServer, browser_page: Page
+) -> None:
+    browser_page.add_init_script(
+        "localStorage.setItem('shed-theme', 'light')"
+    )  # as the old cycle could leave it
+    browser_page.emulate_media(color_scheme="light")
+    open_app(browser_page, app_server, "/")
+    browser_page.get_by_role("button", name="Switch theme").click()
+    expect(browser_page.locator("html")).to_have_attribute("data-theme", "dark")
+    expect(browser_page.locator("[data-slot=sidebar-inset]")).to_have_css("background-color", NEAR_BLACK)
+
+
+WHITE, NEAR_BLACK = "rgb(255, 255, 255)", "rgb(9, 9, 11)"  # the light and dark backgrounds of the new look
+
+
+@pytest.mark.parametrize(
+    ("system", "saved", "background"),
+    [
+        ("light", None, WHITE),
+        ("dark", None, NEAR_BLACK),  # "system" follows the Mac
+        ("dark", "light", WHITE),  # a light choice wins over a dark Mac
+        ("light", "dark", NEAR_BLACK),
+    ],
+)
+def test_the_page_follows_the_system_appearance_unless_a_theme_was_chosen(
+    app_server: UIServer,
+    browser_page: Page,
+    system: Literal["light", "dark"],
+    saved: str | None,
+    background: str,
+) -> None:
+    browser_page.emulate_media(color_scheme=system)
+    if saved:
+        browser_page.add_init_script(f"localStorage.setItem('shed-theme', '{saved}')")
+    open_app(browser_page, app_server, "/")
+
+    expect(browser_page.locator("body")).to_have_css("background-color", background)
 
 
 def test_a_saved_theme_is_on_the_page_before_the_app_has_loaded(
@@ -337,7 +466,7 @@ def test_a_saved_theme_is_on_the_page_before_the_app_has_loaded(
     browser_page.goto(f"{app_server.url()}/tools")
 
     expect(browser_page.locator("html")).to_have_attribute("data-theme", "dark")
-    expect(browser_page.locator("nav")).to_have_count(0)  # the app itself never ran
+    expect(browser_page.get_by_role("navigation")).to_have_count(0)  # the app itself never ran
 
 
 @pytest.mark.parametrize(
@@ -353,7 +482,7 @@ def test_at_phone_width_no_page_scrolls_sideways(
     with_view(app_server)
     with_tabs(app_server)
     browser_page.set_viewport_size({"width": 390, "height": 844})
-    open_app(browser_page, app_server, address)
+    open_app(browser_page, app_server, address, ready="main > *")
     expect(browser_page.locator("main > *").first).to_be_attached()
     assert browser_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 

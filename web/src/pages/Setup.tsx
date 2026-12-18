@@ -1,8 +1,20 @@
 import { type FormEvent, Fragment } from "react";
 import { Link, useNavigate } from "react-router";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Switch } from "@/components/ui/switch";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 import { useAction } from "../actions";
 import type { ActionAnswer } from "../api";
-import { NoticeLine, Pill } from "../kit";
+import { NoticeLine, PageHeading, Pill, SectionCard } from "../kit";
 import { CopyButton } from "../kit/ResultView";
 
 type SetupState = "ok" | "attention" | "missing" | "absent";
@@ -65,25 +77,39 @@ const UNINSTALL_BODY =
   "Its tools, scheduled jobs and MCP server have stopped, and the rest stays installed, so switching it back on " +
   "brings everything back at once. Uninstall removes what it set up on this machine.";
 
+const CODE = "rounded bg-muted px-1 font-mono text-xs";
+/** Header cells of the Setup tables: the titles come lower-case from the tools, shown with a capital. */
+const HEAD = "h-9 px-3 text-muted-foreground text-xs first-letter:uppercase first:pl-4";
+const BODY = "[&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_td:last-child]:pr-4";
+/** A row tint for a state that needs the owner, so a problem stands out down the table. */
+const TINT: Partial<Record<SetupState, string>> = { missing: "bg-fail-wash/40", attention: "bg-run-wash/40" };
+
 /** Text in which words between backticks show as code. */
 export function Ticked({ text }: { text: string }) {
   return (
     <>
       {text.split(/`([^`]+)`/).map((part, i) =>
-        // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string
-        i % 2 ? <code key={i}>{part}</code> : <Fragment key={i}>{part}</Fragment>,
+        i % 2 ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string
+          <code key={i} className={CODE}>
+            {part}
+          </code>
+        ) : (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string
+          <Fragment key={i}>{part}</Fragment>
+        ),
       )}
     </>
   );
 }
 
 function Fix({ fix }: { fix: string }) {
-  if (!fix) return <span className="muted">-</span>;
+  if (!fix) return <span className="text-muted-foreground">-</span>;
   return (
-    <>
-      <code>{fix}</code>
+    <span className="flex items-center gap-2">
+      <code className={CODE}>{fix}</code>
       <CopyButton text={fix} />
-    </>
+    </span>
   );
 }
 
@@ -98,176 +124,178 @@ function fieldsOf(event: FormEvent<HTMLFormElement>): URLSearchParams {
   return fields;
 }
 
-function Switch({ row, run }: { row: FeatureRow; run: Run }) {
+/** A feature's switch: it shows the data's state and posts the flip; a feature another one needs is locked on. */
+function FeatureSwitch({ row, run }: { row: FeatureRow; run: Run }) {
   const action = row.on ? "off" : "on";
   return (
-    <form
-      method="post"
-      action="/setup/feature"
-      onSubmit={(event) => void run("/setup/feature", fieldsOf(event))}
-    >
-      <input type="hidden" name="name" value={row.name} />
-      <button
-        type="submit"
-        className="switch"
-        role="switch"
-        aria-checked={row.on}
-        aria-label={`Switch ${row.name} ${action}`}
-        name="state"
-        value={action}
-        disabled={row.locked}
-      />
-    </form>
+    <Switch
+      checked={row.on}
+      disabled={row.locked}
+      aria-label={`Switch ${row.name} ${action}`}
+      onCheckedChange={() =>
+        void run("/setup/feature", new URLSearchParams({ name: row.name, state: action }))
+      }
+    />
   );
 }
 
 function Features({ data, run }: { data: SetupData; run: Run }) {
+  const titles = ["on", "feature", "state", "tools", "what it is for", "needs", "fix"];
   return (
-    <div className="scroll">
-      <table className="data">
-        <tbody>
-          <tr>
-            <th>
-              <span className="muted">on</span>
-            </th>
-            <th>feature</th>
-            <th>state</th>
-            <th>tools</th>
-            <th>what it is for</th>
-            <th>needs</th>
-            <th>fix</th>
-          </tr>
-          {data.features.rows.map((row) => (
-            <tr key={row.name}>
-              <td>
-                <Switch row={row} run={run} />
-              </td>
-              <td className="key">{row.name}</td>
-              <td>
-                {row.on ? <Pill kind="ok">on</Pill> : <Pill kind="off">off</Pill>}
-                {row.hints.map((hint) => (
-                  <span className="hint" key={hint}>
-                    <Ticked text={hint} />
-                  </span>
-                ))}
-              </td>
-              <td className="num">{row.tools}</td>
-              <td>{row.description}</td>
-              <td>{row.needs.length ? row.needs.join(", ") : <span className="muted">-</span>}</td>
-              <td>
-                <Fix fix={row.fix} />
-              </td>
-            </tr>
+    <Table className="text-[13.5px]">
+      <TableHeader className="bg-muted/50">
+        <TableRow>
+          {titles.map((title) => (
+            <TableHead key={title} className={HEAD}>
+              {title}
+            </TableHead>
           ))}
-          {data.features.problems.map((problem) => (
-            <tr className="attention" key={problem.name}>
-              <td />
-              <td className="key">{problem.name}</td>
-              <td>
-                <Pill kind="warn">{problem.label}</Pill>
-              </td>
-              <td colSpan={4}>
-                <Ticked text={problem.detail} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+        </TableRow>
+      </TableHeader>
+      <TableBody className={BODY}>
+        {data.features.rows.map((row) => (
+          <TableRow key={row.name}>
+            <TableCell className="pl-4">
+              <FeatureSwitch row={row} run={run} />
+            </TableCell>
+            <TableHead scope="row" className="h-auto px-3 py-2 align-top font-semibold">
+              {row.name}
+            </TableHead>
+            <TableCell>
+              {row.on ? <Pill kind="ok">on</Pill> : <Pill kind="off">off</Pill>}
+              {row.hints.map((hint) => (
+                <span className="mt-1 block whitespace-normal text-muted-foreground text-xs" key={hint}>
+                  <Ticked text={hint} />
+                </span>
+              ))}
+            </TableCell>
+            <TableCell className="text-right tabular-nums">{row.tools}</TableCell>
+            <TableCell className="min-w-64 whitespace-normal">{row.description}</TableCell>
+            <TableCell>
+              {row.needs.length ? row.needs.join(", ") : <span className="text-muted-foreground">-</span>}
+            </TableCell>
+            <TableCell>
+              <Fix fix={row.fix} />
+            </TableCell>
+          </TableRow>
+        ))}
+        {data.features.problems.map((problem) => (
+          <TableRow className={TINT.attention} data-state="attention" key={problem.name}>
+            <TableCell className="pl-4" />
+            <TableHead scope="row" className="h-auto px-3 py-2 align-top font-semibold">
+              {problem.name}
+            </TableHead>
+            <TableCell>
+              <Pill kind="warn">{problem.label}</Pill>
+            </TableCell>
+            <TableCell colSpan={4} className="whitespace-normal">
+              <Ticked text={problem.detail} />
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 
 function SectionTable({ section }: { section: Section }) {
-  if (section.rows.length === 0) {
-    return (
-      <div className="empty">
-        <p>
-          <Ticked text={section.empty} />
-        </p>
-      </div>
-    );
-  }
   const titles = [section.name_title, section.state_title, ...section.columns, "fix"];
   return (
-    <div className="scroll">
-      <table className="data">
-        <tbody>
-          <tr>
-            {titles.map((title) => (
-              <th key={title}>{title}</th>
-            ))}
-          </tr>
-          {section.rows.map((row) => (
-            <tr
-              key={row.name}
-              className={row.state === "attention" || row.state === "missing" ? row.state : undefined}
-            >
-              <td className="key">{row.name}</td>
-              <td>
-                <Pill kind={PILLS[row.state]}>{row.label}</Pill>
-              </td>
-              {section.columns.map((column) => (
-                <td key={column}>
-                  <Ticked text={row.cells[column] ?? ""} />
-                </td>
-              ))}
-              <td>
-                <Fix fix={row.fix} />
-              </td>
-            </tr>
+    <Table className="text-[13.5px]">
+      <TableHeader className="bg-muted/50">
+        <TableRow>
+          {titles.map((title) => (
+            <TableHead key={title} className={HEAD}>
+              {title}
+            </TableHead>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </TableRow>
+      </TableHeader>
+      <TableBody className={BODY}>
+        {section.rows.map((row) => (
+          <TableRow key={row.name} data-state={row.state} className={cn(TINT[row.state])}>
+            <TableHead scope="row" className="h-auto px-3 py-2 pl-4 align-top font-semibold">
+              {row.name}
+            </TableHead>
+            <TableCell>
+              <Pill kind={PILLS[row.state]}>{row.label}</Pill>
+            </TableCell>
+            {section.columns.map((column) => (
+              <TableCell key={column} className="min-w-48 whitespace-normal">
+                <Ticked text={row.cells[column] ?? ""} />
+              </TableCell>
+            ))}
+            <TableCell>
+              <Fix fix={row.fix} />
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 
+/** The pop-up after a feature is switched off: what its uninstall would remove, as ticks kept across refreshes. */
 function Uninstall({ popup, run }: { popup: Popup; run: Run }) {
   const navigate = useNavigate();
   return (
-    <>
-      <div className="scrim" />
-      <dialog open className="popup" aria-labelledby="uninstall-title" aria-describedby="uninstall-body">
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) void navigate("/setup");
+      }}
+    >
+      <DialogContent className="sm:max-w-lg">
         <form
           method="post"
           action="/setup/uninstall"
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             const fields = fieldsOf(event);
             void run("/setup/uninstall", fields).then(() => navigate("/setup"));
           }}
         >
           <input type="hidden" name="name" value={popup.name} />
-          <h2 id="uninstall-title">{popup.name} is off. Uninstall it too?</h2>
-          <p id="uninstall-body">{UNINSTALL_BODY}</p>
-          <fieldset>
-            <legend>What to remove</legend>
+          <DialogHeader className="pr-8">
+            <DialogTitle>{popup.name} is off. Uninstall it too?</DialogTitle>
+            <DialogDescription>{UNINSTALL_BODY}</DialogDescription>
+          </DialogHeader>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-2 font-medium">What to remove</legend>
             {popup.boxes.map((box) => (
-              <label className="piece" key={box.kind}>
-                <input type="checkbox" name="remove" value={box.kind} defaultChecked={box.checked} />
-                <span>
-                  <b>{box.label}</b>
-                  <small>
+              <label
+                className="flex cursor-pointer items-start gap-3 rounded-lg border p-3 has-checked:bg-muted/50"
+                key={box.kind}
+              >
+                <input
+                  type="checkbox"
+                  name="remove"
+                  value={box.kind}
+                  defaultChecked={box.checked}
+                  className="mt-0.5 size-4 shrink-0 accent-primary"
+                />
+                <span className="flex flex-col gap-0.5">
+                  <b className="font-medium">{box.label}</b>
+                  <small className="text-muted-foreground text-xs">
                     <Ticked text={box.detail} />
                   </small>
                 </span>
               </label>
             ))}
           </fieldset>
-          <p className="muted">
+          <p className="text-muted-foreground">
             Uninstalling runs in Terminal, like Set up this machine. To use {popup.name} again afterwards,
             switch it on and press Set up this machine.
           </p>
-          <div className="actions">
-            <Link className="button" to="/setup">
-              Keep it installed
-            </Link>
-            <button className="primary" type="submit">
-              Uninstall in Terminal
-            </button>
-          </div>
+          <DialogFooter>
+            <Button asChild variant="outline">
+              <Link to="/setup">Keep it installed</Link>
+            </Button>
+            <Button type="submit">Uninstall in Terminal</Button>
+          </DialogFooter>
         </form>
-      </dialog>
-    </>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -276,45 +304,48 @@ export function Setup({ data }: { data: SetupData }) {
   const { notice, run } = useAction();
   return (
     <>
-      <h1>
-        Setup{" "}
-        <small>what this machine has installed and wired; each problem names the command that fixes it</small>
-      </h1>
+      <PageHeading
+        title="Setup"
+        subtitle="what this machine has installed and wired; each problem names the command that fixes it"
+      />
       <NoticeLine notice={notice} />
-      <div className="meta">
+      <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
         <form method="post" action="/setup/run" onSubmit={(event) => void run("/setup/run", fieldsOf(event))}>
-          <button className="primary" type="submit">
-            Set up this machine
-          </button>
+          <Button type="submit">Set up this machine</Button>
         </form>
-        <span>
+        <p className="min-w-0 flex-1 basis-80 text-muted-foreground">
           <Ticked text={BUTTON_NOTE} />
-        </span>
+        </p>
       </div>
-      <div className="meta">
+      <ul aria-label="Legend" className="mb-5 flex flex-wrap gap-x-5 gap-y-2 text-muted-foreground">
         {LEGEND.map(([state, label, meaning]) => (
-          <span key={state}>
+          <li key={state} className="flex items-center gap-1.5">
             <Pill kind={PILLS[state]}>{label}</Pill> {meaning}
-          </span>
+          </li>
         ))}
-      </div>
-      <h2>
-        Features{" "}
-        <small>
-          {data.features.on} of {data.features.rows.length} on · {FEATURES_NOTE}
-        </small>
-      </h2>
-      <Features data={data} run={run} />
+      </ul>
+      <SectionCard
+        title="Features"
+        note={`${data.features.on} of ${data.features.rows.length} on · ${FEATURES_NOTE}`}
+        flush
+      >
+        <Features data={data} run={run} />
+      </SectionCard>
       {data.sections.map((section) => (
-        <Fragment key={section.title}>
-          <h2>
-            <Ticked text={section.title} />{" "}
-            <small>
-              <Ticked text={section.note} />
-            </small>
-          </h2>
-          <SectionTable section={section} />
-        </Fragment>
+        <SectionCard
+          key={section.title}
+          title={<Ticked text={section.title} />}
+          note={<Ticked text={section.note} />}
+          flush={section.rows.length > 0}
+        >
+          {section.rows.length > 0 ? (
+            <SectionTable section={section} />
+          ) : (
+            <p className="text-muted-foreground">
+              <Ticked text={section.empty} />
+            </p>
+          )}
+        </SectionCard>
       ))}
       {data.popup && <Uninstall popup={data.popup} run={run} />}
     </>

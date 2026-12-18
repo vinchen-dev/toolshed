@@ -1,15 +1,9 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "react-router";
 import { useAction } from "./actions";
-import { NoticeLine } from "./kit";
+import { busy } from "./busy";
+import { NoticeLine, StatusContext } from "./kit";
 import { tickCountdowns } from "./time";
-
-/** A field being typed in, or a pop-up open, inside `root`: a refresh would wipe what the owner is doing. */
-function busy(root: HTMLElement): boolean {
-  if (root.querySelector("dialog[open]")) return true;
-  const at = document.activeElement;
-  return !!at && root.contains(at) && /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName);
-}
 
 /** Replace the HTML, keeping each fold open or closed as it was (by id, else by position). */
 function apply(root: HTMLElement, html: string): void {
@@ -42,6 +36,7 @@ export function Embedded({ head, html }: { head: string; html: string }) {
   const acted = useRef(false);
   const { notice, run } = useAction();
   const navigate = useNavigate();
+  const status = useContext(StatusContext);
 
   useLayoutEffect(() => {
     const root = body.current;
@@ -92,15 +87,21 @@ export function Embedded({ head, html }: { head: string; html: string }) {
       acted.current = true;
       void run(action.pathname, fields);
     };
-    const onFocusOut = () => {
-      setTimeout(() => {
-        if (pending.current !== null && !busy(inner)) {
-          apply(inner, pending.current);
-          pending.current = null;
-        }
-      }, 0);
+    /** Show the HTML that waited, once nothing on the page is busy. */
+    const flush = () => {
+      if (pending.current !== null && !busy(inner)) {
+        apply(inner, pending.current);
+        pending.current = null;
+      }
     };
-    const tick = setInterval(() => tickCountdowns(inner), 1000);
+    const onFocusOut = () => {
+      setTimeout(flush, 0);
+    };
+    // A dialog closing moves no focus out of this page, so every second's tick also shows what waited.
+    const tick = setInterval(() => {
+      flush();
+      tickCountdowns(inner);
+    }, 1000);
     root.addEventListener("click", onClick);
     root.addEventListener("submit", onSubmit);
     root.addEventListener("focusout", onFocusOut);
@@ -113,11 +114,12 @@ export function Embedded({ head, html }: { head: string; html: string }) {
   }, [navigate, run]);
 
   return (
-    <div ref={frame}>
+    <div ref={frame} className="flex flex-col">
       {/* biome-ignore lint/security/noDangerouslySetInnerHtml: the server builds this heading and escapes it */}
-      {head && <div dangerouslySetInnerHTML={{ __html: head }} />}
+      {head && <div className="embedded mb-4" dangerouslySetInnerHTML={{ __html: head }} />}
+      {status}
       <NoticeLine notice={notice} />
-      <div ref={body} />
+      <div className="embedded mt-2" ref={body} />
     </div>
   );
 }

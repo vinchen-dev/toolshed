@@ -13,7 +13,8 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "types": ["node"]
+    "types": ["node"],
+    "paths": { "@/*": ["./web/src/*"] }
   },
   "include": ["web/src", "tools/**/*.tsx", "vite.config.ts"]
 }

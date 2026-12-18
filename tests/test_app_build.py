@@ -19,7 +19,14 @@ from shed.ui_app import APP_DIR
 
 REPO = Path(__file__).resolve().parents[1]
 # The files `pnpm build` reads; vite.config.ts hashes the same ones by the same rule.
-ROOT_FILES = ("package.json", "pnpm-lock.yaml", "tsconfig.json", "vite.config.ts", "biome.json")
+ROOT_FILES = (
+    "package.json",
+    "pnpm-lock.yaml",
+    "tsconfig.json",
+    "vite.config.ts",
+    "biome.json",
+    "components.json",
+)
 STALE = "The committed dashboard build does not match web/: run `pnpm build` and stage src/shed/static/app/"
 
 

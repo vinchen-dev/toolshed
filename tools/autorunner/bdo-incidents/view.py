@@ -16,6 +16,7 @@ from .incidents import Incident, dur, session_state
 from .tool import EnvReport, Report, clock
 
 TITLE = "BDO sessions"
+ICON = "activity"
 WINDOWS = (1, 6, 24, 48)
 ENVS = ("qat", "prod")
 MAX_ROWS = 400

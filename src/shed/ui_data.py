@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from shed.uninstall import Piece
 
 HISTORY = 50
+RECENT = 24  # runs per job in the Jobs table's run strip
 _FENCE = re.compile(r"^```.*$", re.MULTILINE)
 _ISO = re.compile(r"^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(?:\.\d+)?(?:[+-]\d\d:\d\d|Z)?$")
 
@@ -37,14 +38,19 @@ keep = 300"""
 
 
 def jobs_page(srv: UIServer) -> dict[str, Any]:
-    """Each job's state with its view's label, the runs kept for jobs no longer configured, and with no jobs
-    yet, the cron file and a sample to add one."""
+    """Each job's state with its view's label and its last runs, the runs kept for jobs no longer configured,
+    and with no jobs yet, the cron file and a sample to add one."""
     jobs = srv.jobs()
     off = off_tools(srv.tools_dir)
     views = srv.views(jobs)
     page: dict[str, Any] = {
         "jobs": [
-            {**job_summary(job, srv.store, srv.running, off), "view": views.get(job.name)} for job in jobs
+            {
+                **job_summary(job, srv.store, srv.running, off),
+                "view": views.get(job.name),
+                "recent": recent(srv, job),
+            }
+            for job in jobs
         ],
         "orphans": sorted(set(srv.store.jobs()) - {job.name for job in jobs}),
         "cron_file": str(srv.cron_file),
@@ -52,6 +58,11 @@ def jobs_page(srv: UIServer) -> dict[str, Any]:
     if not jobs:
         page["sample_config"] = SAMPLE_CONFIG
     return page
+
+
+def recent(srv: UIServer, job: Job) -> list[dict[str, Any]]:
+    """The job's last RECENT runs, oldest first, as the Jobs table's run strip draws them."""
+    return [{"started": r.started, "ok": r.ok} for _, r in reversed(srv.store.entries(job.name, RECENT))]
 
 
 def plain(text: str) -> str:

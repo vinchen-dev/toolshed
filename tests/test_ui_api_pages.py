@@ -164,3 +164,83 @@ def test_a_request_from_a_peer_that_is_not_loopback_is_refused_before_anything_i
         urllib.request.urlopen(req, timeout=5)
     assert caught.value.code == 403
     assert built == []
+
+
+def page_with(icon: str) -> str:
+    """A page.py whose ICON line is `icon` verbatim, or none when it is empty."""
+    return (
+        f"TITLE = 'Some page'\n{icon}\n"
+        "def page(query):\n    return '<p>page</p>'\n"
+        "def submit(form):\n    return 'saved'\n"
+    )
+
+
+def test_the_shell_carries_each_view_and_page_links_declared_icon_and_none_for_the_rest(
+    server: UIServer, feature_tree: Tree
+) -> None:
+    kit, tools = server.tools_dir / "kit", server.tools_dir
+    (kit / "echo-x" / "view.py").write_text("ICON = 3\n" + VIEW)  # not a string: left out
+    (kit / "echo-x" / "page.py").write_text("ICON = 'tag'\n" + TAB_PAGE)  # a tab: its link is the hub's
+    (kit / "zeta-x" / "page.py").write_text("ICON = 'activity'\n" + HUB_PAGE)
+    feature_tree(tools, "more", "plain-x", "blank-x", "bare-x", "seen-x")
+    (tools / "more" / "plain-x" / "page.py").write_text(page_with("ICON = 'nonsense'"))  # the app falls back
+    (tools / "more" / "blank-x" / "page.py").write_text(page_with("ICON = ''"))
+    (tools / "more" / "bare-x" / "page.py").write_text(page_with(""))
+    (tools / "more" / "seen-x" / "view.py").write_text("ICON = 'bot'\n" + VIEW)
+    feature_tree(tools, "spare", "off-x", starter=False)  # switched off on this machine
+    (tools / "spare" / "off-x" / "page.py").write_text(page_with("ICON = 'tag'"))
+    (tools / "spare" / "off-x" / "view.py").write_text("ICON = 'bot'\n" + VIEW)
+    server.cron_file.write_text(
+        '[jobs.echo]\ntool = "echo-x"\nevery = "1h"\n'
+        '[jobs.seen]\ntool = "seen-x"\nevery = "1h"\n'
+        '[jobs.gone]\ntool = "off-x"\nevery = "1h"\n'
+    )
+
+    status, shell = fetch(f"{server.url()}/api/ui/shell")
+
+    assert status == 200
+    assert shell["icons"] == {"/view/seen": "bot", "/page/echo-x": "activity", "/page/plain-x": "nonsense"}
+    assert set(shell["views"]) == {"echo", "seen"} and "off-x" not in shell["pages"]
+
+
+def save_runs(server: UIServer, oks: list[bool]) -> None:
+    """One run of echo per entry, a minute apart, oldest first."""
+    from datetime import timedelta
+
+    from shed.cron import RunRecord
+
+    for i, ok in enumerate(oks):
+        at = NOW - timedelta(minutes=len(oks) - i)
+        server.store.save(
+            RunRecord(job="echo", tool="echo-x", args={}, started=at, finished=at, duration_ms=5, ok=ok),
+            keep=50,
+        )
+
+
+@pytest.mark.parametrize(("kept", "shown"), [(30, 24), (3, 3), (0, 0)])
+def test_the_jobs_data_gives_each_job_its_last_24_runs_oldest_first(
+    server: UIServer, kept: int, shown: int
+) -> None:
+    oks = [i % 5 != 2 for i in range(kept)]
+    save_runs(server, oks)
+
+    status, answer = fetch(f"{server.url()}/api/ui/")
+
+    assert status == 200
+    recent = answer["data"]["jobs"][0]["recent"]
+    newest = [f"2026-12-17T09:{30 - n:02d}:00Z" for n in range(shown, 0, -1)]  # a minute apart up to 09:29
+    assert [r["started"] for r in recent] == newest
+    assert [r["ok"] for r in recent] == oks[kept - shown :]
+    assert all(set(r) == {"started", "ok"} for r in recent)
+
+
+def test_an_unreadable_run_among_a_jobs_last_24_is_the_error_the_jobs_page_answers(server: UIServer) -> None:
+    save_runs(server, [True, True, True])
+    stem = server.store.entries("echo")[1][0]  # not the newest, which the job's state reads anyway
+    broken = server.store.job_dir("echo") / f"{stem}.json"
+    broken.write_text("{not json")
+
+    status, answer = fetch(f"{server.url()}/api/ui/")
+
+    assert status == 500
+    assert answer["error"].startswith(f"cannot read run record {broken}: ")

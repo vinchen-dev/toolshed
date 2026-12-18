@@ -21,6 +21,7 @@ from .settings import Settings
 from .tool import untouched
 
 TITLE = "Meegle to-do"
+ICON = "square-check"
 ROUTE = "/page/meegle-todo"
 FORM = "meegle-settings"
 UNKNOWN = "Unknown request; nothing was changed"

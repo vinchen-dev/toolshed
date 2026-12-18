@@ -18,7 +18,7 @@ from shed import cron, setup_button, ui, ui_app, ui_data
 from shed.cron import health
 from shed.features import choice, off_message, off_tools, switch_off, switch_on, unknown_feature
 from shed.lib.errors import ShedError, ToolError, UsageError
-from shed.registry import SHED_ROOT
+from shed.registry import SHED_ROOT, load_tool_part
 from shed.version import current as shed_version
 
 PREFIX = "/api/ui"
@@ -50,6 +50,7 @@ def shell(srv: ui.UIServer) -> dict[str, Any]:
     """What every page's frame shows: the version, the scheduler, the nav links, the health strip and stamp.
 
     An unreadable cron file leaves out the view links and the strip rather than failing every page."""
+    jobs: list[cron.Job] = []
     views: dict[str, str] = {}
     strip: dict[str, Any] | None = None
     try:
@@ -58,15 +59,34 @@ def shell(srv: ui.UIServer) -> dict[str, Any]:
         pass
     else:
         views, strip = srv.views(jobs), health(jobs, srv.store, srv.running, srv.tools_dir)
+    pages = srv.pages()
     return {
         "version": shed_version(),
         "scheduler": srv.schedule,
         "views": views,
-        "pages": srv.pages(),
+        "pages": pages,
+        "icons": _icons(srv, jobs, views, pages),
         "strip": strip,
         "stamp": srv.store.stamp(),
         "build": ui_app.build_id(),
     }
+
+
+def _icons(
+    srv: ui.UIServer, jobs: list[cron.Job], views: Mapping[str, str], pages: Mapping[str, str]
+) -> dict[str, str]:
+    """Nav link address -> the `ICON` its view or page declares; a tab group's link takes its lead page's."""
+    tool_of = {job.name: job.tool for job in jobs}
+    lead = {group[0]: parent for parent, group in ui.tab_groups(srv.tool_pages()).items()}
+    found = {f"/view/{job}": _icon(srv, tool_of[job], "view") for job in views}
+    found |= {f"/page/{key}": _icon(srv, lead.get(key, key), "page") for key in pages}
+    return {address: name for address, name in found.items() if name}
+
+
+def _icon(srv: ui.UIServer, tool: str, part: str) -> str:
+    """The `ICON` of tools/<tool>/<part>.py, or "" when it declares none or not as a string."""
+    name = getattr(load_tool_part(tool, part, srv.tools_dir), "ICON", "")
+    return name if isinstance(name, str) else ""
 
 
 PageFn = Callable[["ui.Handler", re.Match[str], Mapping[str, str], datetime], dict[str, Any]]

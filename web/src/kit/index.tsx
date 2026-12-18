@@ -1,9 +1,66 @@
-/** The pieces every page of the dashboard is drawn with, matching the classes in styles.css. */
-import { useEffect, useState } from "react";
+/** The pieces every drawn page of the dashboard is built from, on the shadcn/ui components. */
+import { cva } from "class-variance-authority";
+import { CircleX, Info } from "lucide-react";
+import { createContext, type ReactNode, useContext, useEffect, useId, useState } from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 import { epochSeconds, untilText } from "../time";
 
-export function Pill({ kind, children }: { kind: string; children: string }) {
-  return <span className={`pill ${kind}`}>{children}</span>;
+// A tool component takes the shared components from here, never from their own files.
+export { Badge } from "@/components/ui/badge";
+export { Button } from "@/components/ui/button";
+export {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+export {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+
+const pill = cva("gap-1.5 font-semibold", {
+  variants: {
+    kind: {
+      ok: "bg-ok-wash text-ok",
+      fail: "bg-fail-wash text-fail",
+      running: "bg-run-wash text-run",
+      warn: "bg-run-wash text-run",
+      never: "bg-muted text-muted-foreground",
+      off: "bg-muted text-muted-foreground",
+    },
+  },
+});
+type Kind = "ok" | "fail" | "running" | "warn" | "never" | "off";
+const KINDS: readonly string[] = ["ok", "fail", "running", "warn", "never", "off"];
+
+/** A state as a coloured badge with a dot; a kind the kit does not know looks like "off". */
+export function Pill({ kind, children }: { kind: string; children: ReactNode }) {
+  const known = (KINDS.includes(kind) ? kind : "off") as Kind;
+  return (
+    <Badge className={pill({ kind: known })} data-kind={known}>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-1.5 shrink-0 rounded-full bg-current",
+          known === "running" && "motion-safe:animate-pulse",
+        )}
+      />
+      {children}
+    </Badge>
+  );
 }
 
 /** A run's state: running, never run, ok or failed. */
@@ -45,7 +102,124 @@ export interface Notice {
   error: boolean;
 }
 
-/** What an action answered, shown once: a notice, or an error in red. */
+/** What an action answered, shown once: a notice, announced politely, or an error, announced at once. */
 export function NoticeLine({ notice }: { notice: Notice | null }) {
-  return notice ? <p className={notice.error ? "error" : "summary"}>{notice.text}</p> : null;
+  if (!notice) return null;
+  const Icon = notice.error ? CircleX : Info;
+  return (
+    <Alert
+      role={notice.error ? "alert" : "status"}
+      variant={notice.error ? "destructive" : "default"}
+      className="my-3 rounded-xl px-4 py-3"
+    >
+      <Icon aria-hidden="true" />
+      <AlertDescription className={notice.error ? "" : "text-foreground"}>{notice.text}</AlertDescription>
+    </Alert>
+  );
 }
+
+/** The status box the shell gives the page on screen, which its heading shows. */
+export const StatusContext = createContext<ReactNode>(null);
+
+/** A drawn page's heading: its title with any badge or count beside it, a subtitle, then the status box. */
+export function PageHeading({
+  title,
+  subtitle,
+  children,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  children?: ReactNode;
+}) {
+  const status = useContext(StatusContext);
+  return (
+    <div className="mb-5 flex flex-col gap-4">
+      <div>
+        <h1 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-semibold text-[22px] leading-tight tracking-tight">
+          {title} {children}
+        </h1>
+        {subtitle && <p className="mt-1 text-muted-foreground wrap-anywhere">{subtitle}</p>}
+      </div>
+      {status}
+    </div>
+  );
+}
+
+/** A number shown muted beside a heading, such as how many jobs the page lists. */
+export function Count({ n }: { n: number }) {
+  return <span className="font-medium text-muted-foreground text-sm tabular-nums">{n}</span>;
+}
+
+/** One titled part of a page as a card: the title (with a note such as a count) is its name for screen readers.
+ * A `flush` card lets a table inside run to its edges. */
+export function SectionCard({
+  title,
+  note,
+  description,
+  headingId,
+  flush = false,
+  children,
+}: {
+  title: ReactNode;
+  note?: ReactNode;
+  description?: ReactNode;
+  /** The heading's id, for a section a link may point at; a generated one otherwise. */
+  headingId?: string;
+  flush?: boolean;
+  children: ReactNode;
+}) {
+  const generated = useId();
+  const id = headingId ?? generated;
+  return (
+    <Card role="region" aria-labelledby={id} className={cn("mb-5 gap-0", flush && "pb-0")}>
+      <CardHeader className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b">
+        <h2 id={id} className="font-semibold text-[15px] leading-snug">
+          {title}
+          {note !== undefined && (
+            <>
+              {" "}
+              <small className="font-normal text-[13px] text-muted-foreground">{note}</small>
+            </>
+          )}
+        </h2>
+        {description && <p className="text-muted-foreground">{description}</p>}
+      </CardHeader>
+      <CardContent className={flush ? "px-0" : "pt-4"}>{children}</CardContent>
+    </Card>
+  );
+}
+
+/** A page's line of facts under its heading, named for screen readers; its children are `Fact`s and actions. */
+export function DetailsLine({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a named row of facts and a button, not a form, so no fieldset
+    <div
+      role="group"
+      aria-label={label}
+      className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-muted-foreground"
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A fact in a details line: a muted label with its value in the text colour. */
+export function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <span>
+      {label} <b className="font-semibold text-foreground">{children}</b>
+    </span>
+  );
+}
+
+/** A table in a bordered frame that scrolls inside it, for tables within a card's text. */
+export function TableFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="my-2 overflow-hidden rounded-lg border *:data-[slot=table-container]:max-h-[calc(100vh-150px)] *:data-[slot=table-container]:overflow-y-auto">
+      {children}
+    </div>
+  );
+}
+
+/** The header cell look of a framed table: small, muted and kept in view while its rows scroll. */
+export const FRAME_HEAD = "sticky top-0 z-[1] h-8 bg-muted px-3 font-medium text-muted-foreground text-xs";

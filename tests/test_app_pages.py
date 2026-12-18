@@ -24,6 +24,10 @@ def open_app(page: Page, server: UIServer, address: str) -> None:
     expect(page.locator("#version")).to_have_text(re.compile(r"^v\d"))
 
 
+NOTICE = "main [data-slot=alert][role=status]"
+"""A notice the page shows: an action's answer, or the job's own note such as "Running now"."""
+
+
 def refreshed(page: Page, server: UIServer) -> None:
     """Wait until the page has fetched its data again since the last run was recorded."""
     expect(page.locator("main#main")).to_have_attribute("data-stamp", server.store.stamp(), timeout=10_000)
@@ -35,55 +39,6 @@ def record_run(server: UIServer, job: str = "echo", *, ok: bool = True, summary:
         job=job, tool="echo-x", args={}, started=now, finished=now, duration_ms=1250, ok=ok, summary=summary
     )
     server.store.save(run, keep=50)
-
-
-# --- Jobs ------------------------------------------------------------------------------------------
-
-
-def test_the_jobs_page_shows_a_card_per_job_and_the_runs_of_jobs_no_longer_configured(
-    app_server: UIServer, browser_page: Page
-) -> None:
-    (app_server.tools_dir / "kit" / "echo-x" / "view.py").write_text(
-        "TITLE = 'Echo view'\ndef view(job, runs, now, query):\n    return ''\n"
-    )
-    app_server._views.clear()
-    record_run(app_server, summary="HI <b>")
-    record_run(app_server, "old")
-
-    open_app(browser_page, app_server, "/")
-    expect(browser_page.locator("main h1")).to_have_text("Jobs 1")
-    card = browser_page.locator("article.card")
-    expect(card.locator("a.name")).to_have_attribute("href", "/jobs/echo")
-    expect(card.locator("header .pill.ok")).to_have_text("ok")
-    expect(card.locator(".muted").first).to_have_text("echo-x · every 1h · Echo view")
-    expect(card.locator("p.summary")).to_have_text("HI <b>")
-    expect(card.locator("footer span").first).to_have_text("last just now (1.2 s) · next in 59 min 50 s")
-    expect(card.get_by_role("button", name="Run now")).to_be_visible()
-    expect(browser_page.locator("main p.muted")).to_have_text("runs kept for jobs no longer configured: old")
-    expect(browser_page.locator("#strip b")).to_have_text("All healthy")
-
-
-def test_a_job_whose_feature_is_off_says_so_with_the_command(
-    app_server: UIServer, browser_page: Page, features_list: Path
-) -> None:
-    features_list.write_text("on = []\n")
-
-    open_app(browser_page, app_server, "/")
-    footer = browser_page.locator("article.card footer span").first
-    expect(footer).to_have_text("not run yet · off: feature kit is off · shed features on kit")
-    expect(footer.locator("code")).to_have_text("shed features on kit")
-    expect(browser_page.locator("article.card .pill")).to_have_text("never run")
-
-
-def test_with_no_jobs_the_page_shows_how_to_add_one(app_server: UIServer, browser_page: Page) -> None:
-    app_server.cron_file.write_text("")
-
-    open_app(browser_page, app_server, "/")
-    empty = browser_page.locator("main .empty")
-    expect(empty.locator("h2")).to_have_text("No jobs yet")
-    expect(empty.locator("pre")).to_have_text(re.compile(r'^\[jobs\.repo-status\]\ntool = "git-context"'))
-    expect(empty.locator("code").nth(1)).to_have_text(str(app_server.cron_file))
-    expect(browser_page.locator("#strip b")).to_have_text("No jobs yet")
 
 
 # --- a job and a run -------------------------------------------------------------------------------
@@ -138,21 +93,19 @@ def test_run_now_shows_the_job_running_and_then_its_result(
 ) -> None:
     monkeypatch.setattr(app_server, "run_async", lambda name: app_server.running.add(name))
     open_app(browser_page, app_server, "/jobs/echo")
-    expect(browser_page.locator("main .empty")).to_have_text(
+    expect(browser_page.get_by_text(re.compile("^No run recorded yet"))).to_have_text(
         "No run recorded yet. Press Run now, or wait for the scheduler."
     )
 
     browser_page.get_by_role("button", name="Run now").click()
-    expect(browser_page.locator("main h1 .pill")).to_have_text("running")
-    expect(browser_page.locator("main p.notice")).to_have_text(
-        "Running now. This page updates when it finishes."
-    )
+    expect(browser_page.locator("main h1 [data-slot=badge]")).to_have_text("running")
+    expect(browser_page.locator(NOTICE)).to_have_text("Running now. This page updates when it finishes.")
 
     record_run(app_server)
     app_server.running.discard("echo")
-    expect(browser_page.locator("main h1 .pill")).to_have_text("ok", timeout=10_000)
+    expect(browser_page.locator("main h1 [data-slot=badge]")).to_have_text("ok", timeout=10_000)
     expect(browser_page.locator("main h2").first).to_have_text(re.compile(r"^Latest result \d{4}-\d\d-\d\d "))
-    expect(browser_page.locator("main p.notice")).to_have_count(0)
+    expect(browser_page.locator(NOTICE)).to_have_count(0)
 
 
 def test_run_now_on_a_switched_off_feature_leaves_its_reason_on_the_job_page(
@@ -160,10 +113,12 @@ def test_run_now_on_a_switched_off_feature_leaves_its_reason_on_the_job_page(
 ) -> None:
     features_list.write_text("on = []\n")
     open_app(browser_page, app_server, "/jobs/echo")
-    expect(browser_page.locator(".meta .pill.off")).to_have_text("off: feature kit is off")
+    details = browser_page.get_by_role("group", name="Job details")
+    expect(details.locator("[data-kind=off]")).to_have_text("off: feature kit is off")
+    expect(details.locator("code")).to_have_text("shed features on kit")
 
     browser_page.get_by_role("button", name="Run now").click()
-    expect(browser_page.locator("main p.notice")).to_have_text(
+    expect(browser_page.locator(NOTICE)).to_have_text(
         "echo-x is in the kit feature, which is off on this machine. "
         "Switch it on with `shed features on kit`."
     )
@@ -176,19 +131,27 @@ def test_a_jobs_page_shows_its_latest_result_history_and_settings(
     stem = failed_run(app_server)
     open_app(browser_page, app_server, "/jobs/echo")
 
-    expect(browser_page.locator("main h1 .pill")).to_have_text("failed")
-    expect(browser_page.locator("main .error")).to_have_text("Failed: it broke")
-    expect(browser_page.locator("main h2").nth(1)).to_have_text("History 1 runs")
-    link = browser_page.locator("main table.data a").last
+    expect(browser_page.locator("main h1 [data-slot=badge]")).to_have_text("failed")
+    expect(browser_page.get_by_role("group", name="Job details")).to_contain_text("tool echo-x")
+    expect(browser_page.locator("main h2")).to_have_text(
+        [re.compile(r"^Latest result \d{4}-"), "History 1 runs", "Settings"]
+    )
+    latest = browser_page.get_by_role("region", name=re.compile("^Latest result"))
+    expect(latest.get_by_role("group", name="Run error")).to_have_text("Failed: it broke")
+    history = browser_page.get_by_role("region", name="History 1 runs")
+    expect(history.get_by_role("columnheader")).to_have_text(["Run", "Started", "Status", "Took", "Summary"])
+    link = history.get_by_role("link")
     expect(link).to_have_attribute("href", f"/jobs/echo/runs/{stem}")
     expect(link).to_have_text("just now")
-    settings = browser_page.locator("main dl.facts").nth(-2)
+    region = browser_page.get_by_role("region", name="Settings")
+    settings = region.locator("dl").first
     assert settings.locator("dt").all_inner_texts() == ["tool", "every", "keep", "cwd", "enabled"]
     expect(settings.locator("dd").nth(3)).to_have_text("~")
     expect(settings.locator("dd").nth(4)).to_have_text("yes")
-    args = browser_page.locator("main dl.facts").last
+    expect(region.locator("h3")).to_have_text("args")
+    args = region.locator("dl").last
     assert args.locator("dd").all_inner_texts() == ["hi", "yes"]
-    expect(browser_page.locator("main p.muted").last).to_have_text(
+    expect(region.locator("p").last).to_have_text(
         f"Edit {CRON_FILE} to change these; the scheduler reads it on every tick."
     )
 
@@ -205,22 +168,24 @@ def test_a_runs_page_shows_its_result_as_facts_tables_and_sections(
 
     expect(main.locator("h1")).to_have_text(f"echo run {stem} failed")
     expect(main.locator("h1 a")).to_have_attribute("href", "/jobs/echo")
-    expect(main.locator(".meta")).to_contain_text("tool echo-x v0.2.0")
-    expect(main.locator(".meta")).to_contain_text("shed v1.4.0")
-    result = main.locator(".result")
-    facts = result.locator(":scope > dl.facts")
+    details = main.get_by_role("group", name="Run details")
+    expect(details).to_contain_text("tool echo-x v0.2.0")
+    expect(details).to_contain_text("shed v1.4.0")
+    result = main.get_by_role("group", name="Result")
+    facts = result.locator(":scope > dl")
     assert facts.locator("dt").all_inner_texts() == ["now", "mode", "ratio", "flag"]
     assert facts.locator("dd").all_inner_texts() == ["2026-10-27 11:24:57", "events", "2.5", "yes"]
-    expect(result.locator(".block > h3").first).to_have_text("envs 1")
-    qat = result.locator("section.item")
+    expect(result.locator("section > h3").first).to_have_text("envs 1")
+    qat = result.locator("article")
     expect(qat.locator("h4").first).to_have_text("QAT")
-    expect(qat.locator("dd span.muted")).to_have_text("none")
-    expect(qat.locator("table.data th")).to_have_text(["time", "kind", "text"])
-    expect(qat.locator("table.data td")).to_have_text(["2026-10-27 11:14:21", "VISIT", "timer visit <x>"])
-    rows = result.locator(".block").filter(has=browser_page.locator("h3", has_text="rows"))
+    expect(qat.locator("dd > span")).to_have_text("none")
+    expect(qat.get_by_role("columnheader")).to_have_text(["time", "kind", "text"])
+    expect(qat.get_by_role("cell")).to_have_text(["2026-10-27 11:14:21", "VISIT", "timer visit <x>"])
+    rows = result.locator("section").filter(has=browser_page.locator("h3", has_text="rows"))
     expect(rows.locator("td")).to_have_text(["1", "1, 2", "2", "-"])
-    expect(rows.locator("td.num")).to_have_count(2)
-    steps = result.locator(".block").filter(has=browser_page.locator("h3", has_text="steps"))
+    aligned = rows.locator("td").evaluate_all("cells => cells.map(c => getComputedStyle(c).textAlign)")
+    assert [a == "right" for a in aligned] == [True, False, True, False], "only numbers are right-aligned"
+    steps = result.locator("section").filter(has=browser_page.locator("h3", has_text="steps"))
     expect(steps.locator("td").nth(1)).to_have_text("none")
     expect(steps.locator("td").nth(3)).to_have_text("30s wait 2, page crash 1")
 
@@ -229,7 +194,7 @@ def test_a_runs_page_shows_its_result_as_facts_tables_and_sections(
     expect(text.locator("pre")).to_have_text("QAT: 3 incidents")
     expect(main.locator("details summary").filter(has_text="Tool log")).to_have_text("Tool log 2 lines")
     expect(main.locator("h2").last).to_have_text("Arguments")
-    assert main.locator("dl.facts").last.locator("dd").all_inner_texts() == ["hi"]
+    assert main.get_by_role("region", name="Arguments").locator("dd").all_inner_texts() == ["hi"]
 
     browser_page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=app_server.url())
     as_json = main.locator("details").filter(has_text="Result as JSON")
@@ -246,7 +211,7 @@ def test_a_runs_page_shows_its_error_and_each_copy_button_fills_the_clipboard(
     stem = failed_run(app_server)
     open_app(browser_page, app_server, f"/jobs/echo/runs/{stem}")
     main = browser_page.locator("main")
-    expect(main.locator(".error")).to_have_text("Failed: it broke")
+    expect(main.get_by_role("group", name="Run error")).to_have_text("Failed: it broke")
 
     browser_page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=app_server.url())
     for fold, copied in (("Text output", "QAT: 3 incidents"), ("Result as JSON", '{\n  "now"')):
@@ -266,9 +231,12 @@ def test_the_tools_page_lists_each_features_tools_and_their_flags_and_examples(
 
     expect(main.locator("h1")).to_have_text("Tools 2")
     expect(main.locator("#group-kit")).to_have_text("kit tool-shed-kit · shed mcp --group kit · 2 tools")
-    expect(main.locator("p.muted").nth(1)).to_have_text(
+    expect(main.get_by_text(re.compile("^Switched off on this machine"))).to_have_text(
         "Switched off on this machine: late. Switch them on from the Setup tab."
     )
+    kit = main.get_by_role("region", name=re.compile("^kit "))
+    expect(kit.get_by_role("columnheader")).to_have_text(["Tool", "What it does", "Example"])
+    expect(kit.get_by_role("rowheader")).to_have_text(["echo-x", "zeta-x"])
     expect(main.locator("#tool-late-x")).to_have_count(0)
     echo = main.locator("details#tool-echo-x")
     expect(echo).not_to_have_attribute("open", "")
@@ -279,8 +247,9 @@ def test_the_tools_page_lists_each_features_tools_and_their_flags_and_examples(
     expect(text.locator("td").nth(2)).to_have_text("required")
 
     browser_page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=app_server.url())
-    echo.locator(".copyable").get_by_role("button", name="copy").click()
-    shown = echo.locator(".copyable pre").inner_text()
+    examples = echo.get_by_role("figure", name="examples")
+    examples.get_by_role("button", name="copy").click()
+    shown = examples.locator("pre").inner_text()
     assert browser_page.evaluate("navigator.clipboard.readText()") == shown and shown.startswith(
         "shed echo-x"
     )
@@ -373,21 +342,22 @@ def test_tunnels_are_added_started_stopped_restarted_and_removed_from_the_page(
     server, fake = tunnel_server
     open_app(browser_page, server, "/tunnels")
     main = browser_page.locator("main")
-    expect(main.locator(".empty")).to_have_text("No tunnels yet. Add a local URL above.")
+    expect(main.get_by_text("No tunnels yet. Add a local URL above.")).to_be_visible()
 
     main.get_by_role("button", name="Install with Homebrew").click()
-    expect(main.locator("p.summary")).to_have_text(
+    expect(main.get_by_text(re.compile("^Installing cloudflared"))).to_have_text(
         "Installing cloudflared with Homebrew, this takes a minute..."
     )
 
-    main.locator('input[name="target"]').fill(f"http://localhost:{server.server_address[1]}")
-    main.locator('input[name="label"]').fill("dev")
+    main.get_by_label("Local URL").fill(f"http://localhost:{server.server_address[1]}")
+    main.get_by_label("Label").fill("dev")
     main.get_by_role("button", name="Add and start").click()
-    row = main.locator("table.data tr").nth(1)
+    expect(main.get_by_role("columnheader")).to_have_text(["Local target", "Public URL", "Status", "Actions"])
+    row = main.get_by_role("row").nth(1)
     expect(row.locator("td").first).to_have_text(
         f"devhttp://localhost:{server.server_address[1]} (this dashboard, no login)"
     )
-    expect(row.locator(".pill")).to_have_text("running")
+    expect(row.locator("[data-slot=badge]")).to_have_text("running")
     expect(row.locator("td").nth(2)).to_have_text("running since 2026-12-17 09:00:00")
     expect(main.locator('input[name="target"]')).to_have_value("")  # cleared after a successful add
 
@@ -396,19 +366,19 @@ def test_tunnels_are_added_started_stopped_restarted_and_removed_from_the_page(
     assert browser_page.evaluate("navigator.clipboard.readText()") == FakeTunnels.URL
 
     row.get_by_role("button", name="stop").click()
-    expect(row.locator(".pill")).to_have_text("stopped")
+    expect(row.locator("[data-slot=badge]")).to_have_text("stopped")
     row.get_by_role("button", name="start").click()
-    expect(row.locator(".pill")).to_have_text("running")
+    expect(row.locator("[data-slot=badge]")).to_have_text("running")
     fake._set("00000001", state="unreachable", connections=0, last_error="Unauthorized")
-    expect(row.locator(".pill")).to_have_text("unreachable", timeout=10_000)
+    expect(row.locator("[data-slot=badge]")).to_have_text("unreachable", timeout=10_000)
     expect(row.locator("td").nth(2)).to_have_text(
         "unreachable no Cloudflare connection since 2026-12-17 09:00:00, cloudflared is reconnecting"
         "cloudflared: Unauthorized"
     )
     row.get_by_role("button", name="restart").click()
-    expect(row.locator(".pill")).to_have_text("running")
+    expect(row.locator("[data-slot=badge]")).to_have_text("running")
     row.get_by_role("button", name="remove").click()
-    expect(main.locator(".empty")).to_be_visible()
+    expect(main.get_by_text("No tunnels yet. Add a local URL above.")).to_be_visible()
     assert fake.calls == [
         "install",
         "start 00000001",
@@ -428,7 +398,7 @@ def test_a_refused_tunnel_keeps_what_was_typed_and_says_why(
     target = browser_page.locator('main input[name="target"]')
     target.fill("example.com")
     browser_page.locator("main").get_by_role("button", name="Add", exact=True).click()
-    expect(browser_page.locator("main p.error")).to_have_text(
+    expect(browser_page.locator("main [role=alert]")).to_have_text(
         "example.com is not a local URL like http://host:port"
     )
     expect(target).to_have_value("example.com")
@@ -493,18 +463,21 @@ def test_the_setup_tab_shows_each_section_and_text_from_a_tool_as_text(
     open_app(browser_page, setup_app, "/setup")
     main = browser_page.locator("main")
 
-    expect(browser_page.locator("#strip b")).to_have_text("1 thing is missing")
+    expect(browser_page.locator("#status-box [role=status]")).to_have_text("1 thing is missing")
     tool = main.locator("h2").filter(has_text="Tool <x>")
     expect(tool).to_have_text("Tool <x> the note")
     expect(tool.locator("code")).to_have_text("note")
-    row = main.locator("tr.missing")
-    expect(row.locator("td.key")).to_have_text("<b>name</b>")
-    expect(row.locator(".pill.fail")).to_have_text("<i>label</i>")
-    expect(row.locator("td").nth(2)).to_have_text("<script>alert(1)</script> run shed update")
-    expect(row.locator("td").nth(2).locator("code")).to_have_text("shed update")
+    region = main.get_by_role("region", name="Tool <x> the note")
+    expect(region.get_by_role("columnheader")).to_have_text(["piece", "state", "detail", "fix"])
+    row = region.get_by_role("row").nth(1)
+    expect(row).to_have_attribute("data-state", "missing")
+    expect(row.get_by_role("rowheader")).to_have_text("<b>name</b>")
+    expect(row.locator("[data-kind=fail]")).to_have_text("<i>label</i>")
+    expect(row.locator("td").nth(1)).to_have_text("<script>alert(1)</script> run shed update")
+    expect(row.locator("td").nth(1).locator("code")).to_have_text("shed update")
     expect(main.locator("script")).to_have_count(0)
-    expect(main.locator(".empty")).to_have_text("No projects yet.")
-    expect(main.locator(".meta").nth(1).locator(".pill")).to_have_text(
+    expect(main.get_by_role("region", name="Vault projects note")).to_contain_text("No projects yet.")
+    expect(main.get_by_role("list", name="Legend").locator("[data-slot=badge]")).to_have_text(
         ["set up", "attention", "missing", "not here"]
     )
 
@@ -513,7 +486,9 @@ def test_the_setup_tab_shows_each_section_and_text_from_a_tool_as_text(
     assert browser_page.evaluate("navigator.clipboard.readText()") == "a && b"
 
     main.get_by_role("button", name="Set up this machine").click()
-    expect(main.locator("p.summary")).to_have_text("Opened Terminal to set up this machine.")
+    expect(main.locator("[data-slot=alert][role=status]")).to_have_text(
+        "Opened Terminal to set up this machine."
+    )
 
 
 def test_a_feature_switch_flips_at_once_and_a_needed_feature_cannot_be_switched_off(
@@ -521,14 +496,24 @@ def test_a_feature_switch_flips_at_once_and_a_needed_feature_cannot_be_switched_
 ) -> None:
     open_app(browser_page, setup_app, "/setup")
     browser_page.evaluate("window.__still = true")
-    kit = browser_page.locator("tr").filter(has=browser_page.locator("td.key", has_text="kit"))
+    kit = browser_page.get_by_role("row").filter(
+        has=browser_page.get_by_role("rowheader", name="kit", exact=True)
+    )
     expect(kit.get_by_role("switch")).to_have_attribute("aria-checked", "true")
 
     browser_page.get_by_role("switch", name="Switch kit off").click()
+    offer = browser_page.get_by_role("dialog", name="kit is off. Uninstall it too?")
+    expect(offer).to_be_visible()  # modal: the page behind is out of reach until it closes
+    browser_page.keyboard.press("Escape")
+    expect(offer).to_have_count(0)
     expect(kit.get_by_role("switch")).to_have_attribute("aria-checked", "false")
-    expect(kit.locator(".pill").first).to_have_text("off")
+    expect(kit.locator("[data-slot=badge]").first).to_have_text("off")
     expect(browser_page.get_by_role("switch", name="Switch sls off")).to_be_disabled()
-    expect(browser_page.locator("tr").filter(has_text="needed by lark")).to_have_count(1)
+    expect(browser_page.get_by_role("row").filter(has_text="needed by lark")).to_have_count(1)
+
+    browser_page.get_by_role("switch", name="Switch kit on").press("Space")
+    expect(kit.get_by_role("switch")).to_have_attribute("aria-checked", "true")
+    expect(kit.locator("[data-slot=badge]").first).to_have_text("on")
     assert browser_page.evaluate("window.__still === true")
 
 
@@ -544,20 +529,34 @@ def test_the_uninstall_pop_up_keeps_its_ticks_through_a_refresh_and_can_be_close
     expect(dialog.locator("h2")).to_have_text("late is off. Uninstall it too?")
     box = dialog.get_by_role("checkbox")
     expect(box).to_be_checked()
-    expect(dialog.locator("label.piece b")).to_have_text("MCP server tool-shed-late")
+    expect(dialog.locator("label b")).to_have_text("MCP server tool-shed-late")
 
+    browser_page.evaluate("window.__still = true")
+    browser_page.route(
+        "**/api/ui/shell", lambda route: route.fulfill(json={**route.fetch().json(), "build": "new"})
+    )
     box.uncheck()
     record_run(setup_app)  # every page refetches
     refreshed(browser_page, setup_app)
     expect(box).not_to_be_checked()
+    assert browser_page.evaluate("window.__still === true"), "a new build waits while the dialog is open"
+    browser_page.unroute("**/api/ui/shell")
 
     dialog.get_by_role("link", name="Keep it installed").click()
     expect(browser_page).to_have_url(f"{setup_app.url()}/setup")
     expect(browser_page.get_by_role("dialog")).to_have_count(0)
 
     open_app(browser_page, setup_app, "/setup?uninstall=late")
+    expect(browser_page.get_by_role("dialog")).to_be_visible()
+    browser_page.keyboard.press("Escape")
+    expect(browser_page).to_have_url(f"{setup_app.url()}/setup")
+    expect(browser_page.get_by_role("dialog")).to_have_count(0)
+
+    open_app(browser_page, setup_app, "/setup?uninstall=late")
     browser_page.get_by_role("dialog").get_by_role("button", name="Uninstall in Terminal").click()
-    expect(browser_page.locator("main p.summary")).to_have_text("Opened Terminal to uninstall late.")
+    expect(browser_page.locator("main [data-slot=alert][role=status]")).to_have_text(
+        "Opened Terminal to uninstall late."
+    )
     expect(browser_page).to_have_url(f"{setup_app.url()}/setup")
     expect(browser_page.get_by_role("dialog")).to_have_count(0)
 
@@ -570,6 +569,6 @@ def test_an_action_the_dashboard_does_not_answer_says_so(app_server: UIServer, b
 
     browser_page.get_by_role("button", name="Run now").click()
 
-    expect(browser_page.locator("main p.error")).to_have_text("The dashboard is not answering.")
+    expect(browser_page.locator("main [role=alert]")).to_have_text("The dashboard is not answering.")
     assert errors == []
     assert app_server.store.latest("echo") is None

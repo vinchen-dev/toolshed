@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { join, relative, sep } from "node:path";
+import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin, type ProxyOptions } from "vite";
 
@@ -9,7 +10,14 @@ const ROOT = import.meta.dirname;
 const OUT = join(ROOT, "src", "shed", "static", "app");
 const DASHBOARD = "localhost:8765";
 // The files `pnpm build` reads; tests/test_app_build.py hashes the same ones by the same rule.
-const ROOT_FILES = ["package.json", "pnpm-lock.yaml", "tsconfig.json", "vite.config.ts", "biome.json"];
+const ROOT_FILES = [
+  "package.json",
+  "pnpm-lock.yaml",
+  "tsconfig.json",
+  "vite.config.ts",
+  "biome.json",
+  "components.json",
+];
 
 function filesUnder(dir: string, keep: (name: string) => boolean): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -71,7 +79,8 @@ export default defineConfig(({ command }) => {
   return {
     root: join(ROOT, "web"),
     base: command === "build" ? "/static/app/" : "/",
-    plugins: [react(), buildStamp(hash)],
+    plugins: [react(), tailwindcss(), buildStamp(hash)],
+    resolve: { alias: { "@": join(ROOT, "web", "src") } },
     define: { __BUILD__: JSON.stringify(hash.slice(0, 12)) },
     build: { outDir: OUT, emptyOutDir: true, assetsDir: "assets" },
     server: {

@@ -1,7 +1,14 @@
+import { CircleX, LoaderCircle } from "lucide-react";
 import type { FormEvent, ReactNode } from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAction } from "../actions";
 import type { ActionAnswer } from "../api";
-import { NoticeLine, Pill } from "../kit";
+import { NoticeLine, PageHeading, Pill } from "../kit";
 import { CopyButton } from "../kit/ResultView";
 
 interface Tunnel {
@@ -44,52 +51,67 @@ function Act({
     <form
       method="post"
       action={address}
-      style={{ display: "inline" }}
+      className="inline-flex"
       onSubmit={(event) => {
         event.preventDefault();
         void run(address);
       }}
     >
-      <button className={primary ? "primary" : undefined} type="submit" title={title}>
+      <Button variant={primary ? "default" : "outline"} size="sm" type="submit" title={title}>
         {label}
-      </button>
+      </Button>
     </form>
   );
 }
 
 function Install({ data, run }: { data: TunnelsData; run: Run }) {
   if (data.install === "installing") {
-    return <p className="summary">Installing cloudflared with Homebrew, this takes a minute...</p>;
+    return (
+      <p className="mb-4 flex items-center gap-2 text-muted-foreground">
+        <LoaderCircle aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+        <span>Installing cloudflared with Homebrew, this takes a minute...</span>
+      </p>
+    );
   }
   if (data.install === "missing") {
     return (
       <form
         method="post"
         action="/tunnels/install"
-        className="meta"
+        className="mb-4 flex flex-wrap items-center gap-3 text-muted-foreground"
         onSubmit={(event) => {
           event.preventDefault();
           void run("/tunnels/install");
         }}
       >
         <span>cloudflared is not installed.</span>
-        <button className="primary" type="submit">
+        <Button size="sm" type="submit">
           Install with Homebrew
-        </button>
+        </Button>
       </form>
     );
   }
-  if (data.install === "failed")
-    return <p className="error">cloudflared install failed: {data.install_error ?? ""}</p>;
-  if (data.install === "no-brew") {
+  if (data.install === "failed" || data.install === "no-brew") {
     return (
-      <p className="error">
-        cloudflared is not installed and Homebrew is missing; install it from{" "}
-        <a href="https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation/">
-          Cloudflare
-        </a>{" "}
-        and reload.
-      </p>
+      <Alert variant="destructive" className="mb-4 rounded-xl px-4 py-3">
+        <CircleX aria-hidden="true" />
+        <AlertDescription>
+          {data.install === "failed" ? (
+            <>cloudflared install failed: {data.install_error ?? ""}</>
+          ) : (
+            <>
+              cloudflared is not installed and Homebrew is missing; install it from{" "}
+              <a
+                className="underline underline-offset-2"
+                href="https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/install-and-setup/installation/"
+              >
+                Cloudflare
+              </a>{" "}
+              and reload.
+            </>
+          )}
+        </AlertDescription>
+      </Alert>
     );
   }
   return null;
@@ -99,18 +121,18 @@ function Install({ data, run }: { data: TunnelsData; run: Run }) {
 function Cells({ t }: { t: Tunnel }): { publicUrl: ReactNode; status: ReactNode } {
   if ((t.state === "running" || t.state === "unreachable") && t.public_url) {
     const publicUrl = (
-      <>
-        <a href={t.public_url} target="_blank" rel="noopener">
+      <span className="flex items-center gap-2">
+        <a href={t.public_url} target="_blank" rel="noopener" className="underline-offset-2 hover:underline">
           {t.public_url}
         </a>
         <CopyButton text={t.public_url} />
-      </>
+      </span>
     );
     if (t.state === "running") {
       const status = (
         <>
           <Pill kind="ok">running</Pill>{" "}
-          <span className="muted">
+          <span className="text-muted-foreground">
             since {t.since}
             {t.health_unknown ? ", health check not answering" : ""}
           </span>
@@ -129,7 +151,7 @@ function Cells({ t }: { t: Tunnel }): { publicUrl: ReactNode; status: ReactNode 
     const status = (
       <>
         <Pill kind="fail">unreachable</Pill>{" "}
-        <span className="muted">
+        <span className="text-muted-foreground">
           {why.map((line, i) => (
             <span key={line}>
               {i > 0 && <br />}
@@ -146,14 +168,14 @@ function Cells({ t }: { t: Tunnel }): { publicUrl: ReactNode; status: ReactNode 
       ? "waiting for Cloudflare to accept the connection"
       : "waiting for cloudflared";
     return {
-      publicUrl: <span className="muted">{waiting}...</span>,
+      publicUrl: <span className="text-muted-foreground">{waiting}...</span>,
       status: <Pill kind="running">starting</Pill>,
     };
   }
   if (t.state === "failed") {
     const status = (
       <>
-        <Pill kind="fail">failed</Pill> <span className="muted">{t.error ?? ""}</span>
+        <Pill kind="fail">failed</Pill> <span className="text-muted-foreground">{t.error ?? ""}</span>
       </>
     );
     return { publicUrl: "-", status };
@@ -166,42 +188,39 @@ function Row({ t, run }: { t: Tunnel; run: Run }) {
   const action =
     t.state === "running" || t.state === "starting" || t.state === "unreachable" ? "stop" : "start";
   return (
-    <tr>
-      <td>
-        {t.label && (
-          <>
-            <b>{t.label}</b>
-            <br />
-          </>
-        )}
-        <code>{t.target}</code>
+    <TableRow>
+      <TableCell className="whitespace-normal pl-4">
+        {t.label && <div className="font-semibold">{t.label}</div>}
+        <code className="rounded bg-muted px-1 font-mono text-xs">{t.target}</code>
         {t.self && (
           <>
             {" "}
-            <span className="muted" title="anyone with the link can use this dashboard">
+            <span className="text-muted-foreground" title="anyone with the link can use this dashboard">
               (this dashboard, no login)
             </span>
           </>
         )}
-      </td>
-      <td>{publicUrl}</td>
-      <td>{status}</td>
-      <td>
-        {t.state === "unreachable" && (
-          <>
-            <Act
-              address={`/tunnels/${t.id}/restart`}
-              run={run}
-              label="restart"
-              title="new quick tunnel, new URL"
-              primary
-            />{" "}
-          </>
-        )}
-        <Act address={`/tunnels/${t.id}/${action}`} run={run} label={action} />{" "}
-        <Act address={`/tunnels/${t.id}/remove`} run={run} label="remove" title="stop and forget" />
-      </td>
-    </tr>
+      </TableCell>
+      <TableCell>{publicUrl}</TableCell>
+      <TableCell className="min-w-56 whitespace-normal">{status}</TableCell>
+      <TableCell className="pr-4">
+        <div className="flex flex-wrap gap-1.5">
+          {t.state === "unreachable" && (
+            <>
+              <Act
+                address={`/tunnels/${t.id}/restart`}
+                run={run}
+                label="restart"
+                title="new quick tunnel, new URL"
+                primary
+              />{" "}
+            </>
+          )}
+          <Act address={`/tunnels/${t.id}/${action}`} run={run} label={action} />
+          <Act address={`/tunnels/${t.id}/remove`} run={run} label="remove" title="stop and forget" />
+        </div>
+      </TableCell>
+    </TableRow>
   );
 }
 
@@ -222,39 +241,58 @@ export function Tunnels({ data }: { data: TunnelsData }) {
   };
   return (
     <>
-      <h1>
-        Tunnels <small>Cloudflare quick tunnels to local ports, on until you stop them</small>
-      </h1>
+      <PageHeading
+        title="Tunnels"
+        subtitle="Cloudflare quick tunnels to local ports, on until you stop them"
+      />
       <NoticeLine notice={notice} />
       <Install data={data} run={run} />
-      <form method="post" action="/tunnels" className="meta" onSubmit={add}>
-        <input name="target" placeholder="http://localhost:8000" size={28} required />
-        <input name="label" placeholder="label (optional)" size={18} />
-        <button className="primary" type="submit" name="start" value="1">
-          Add and start
-        </button>
-        <button type="submit">Add</button>
+      <form method="post" action="/tunnels" className="mb-5 flex flex-wrap items-end gap-3" onSubmit={add}>
+        <div className="flex w-72 max-w-full flex-col gap-1.5">
+          <Label htmlFor="tunnel-target">Local URL</Label>
+          <Input id="tunnel-target" name="target" placeholder="http://localhost:8000" required />
+        </div>
+        <div className="flex w-48 max-w-full flex-col gap-1.5">
+          <Label htmlFor="tunnel-label">Label (optional)</Label>
+          <Input id="tunnel-label" name="label" placeholder="dev" />
+        </div>
+        <div className="flex gap-2">
+          <Button type="submit" name="start" value="1">
+            Add and start
+          </Button>
+          <Button variant="outline" type="submit">
+            Add
+          </Button>
+        </div>
       </form>
       {data.tunnels.length === 0 ? (
-        <div className="empty">
-          <p>No tunnels yet. Add a local URL above.</p>
-        </div>
+        <Card>
+          <CardContent>
+            <p className="text-muted-foreground">No tunnels yet. Add a local URL above.</p>
+          </CardContent>
+        </Card>
       ) : (
-        <div className="scroll">
-          <table className="data">
-            <tbody>
-              <tr>
-                <th>local target</th>
-                <th>public URL</th>
-                <th>status</th>
-                <th>actions</th>
-              </tr>
+        <Card className="py-0">
+          <Table className="text-[13.5px]">
+            <TableHeader className="bg-muted/50">
+              <TableRow>
+                {["Local target", "Public URL", "Status", "Actions"].map((name) => (
+                  <TableHead
+                    key={name}
+                    className="h-9 px-2 text-muted-foreground text-xs first:pl-4 last:pr-4"
+                  >
+                    {name}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
               {data.tunnels.map((t) => (
                 <Row key={t.id} t={t} run={run} />
               ))}
-            </tbody>
-          </table>
-        </div>
+            </TableBody>
+          </Table>
+        </Card>
       )}
     </>
   );

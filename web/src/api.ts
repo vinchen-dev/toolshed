@@ -19,6 +19,8 @@ export interface Shell {
   scheduler: boolean;
   views: Record<string, string>;
   pages: Record<string, string>;
+  /** Nav link address to the lucide icon name its view or page declares; links without one are absent. */
+  icons: Record<string, string>;
   strip: Health | null;
   stamp: string;
   build: string;
