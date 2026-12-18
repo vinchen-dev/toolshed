@@ -205,3 +205,50 @@ def app_server(tmp_path: Path, feature_tree: FeatureTree) -> Iterator[Any]:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv
     srv.stop()
+
+
+# --- the Settings page's tool cards, shared by its API and browser tests ---------------------------------
+
+SETTINGS_SECTION = """from pathlib import Path
+from shed import ToolError
+TITLE = 'Echo settings'
+SAVED = Path(__file__).with_name('saved.txt')
+ROUTE = '/settings/' + SAVED.parent.parent.name + '/' + SAVED.parent.name
+def section(query):
+    saved = SAVED.read_text() if SAVED.exists() else 'nothing'
+    return (f'<p class="saved">saved: {saved}</p><p class="query">q {query.get("q", "-")}</p>'
+            f'<form method="post" action="{ROUTE}"><label>Value <input name="value"></label>'
+            '<button>Save</button></form>')
+def submit(form):
+    if form.get('value') == 'bad':
+        raise ToolError('that value is refused')
+    SAVED.write_text(form.get('value', ''))
+    return 'saved ' + form.get('value', '')
+"""
+"""A tool's settings section: it shows its saved value and the query, saves one value, refuses "bad"."""
+WithSettings = Callable[..., Path]
+
+
+def _with_settings(server: Any, tool: str, title: str | None = "Echo settings", *, text: str = "") -> Path:
+    """Give a tool of the server's tree a settings_page.py: the fake one under `title` (None: no TITLE), or
+    `text`. Gives back the path of the value it saves."""
+    (folder,) = server.tools_dir.glob(f"*/{tool}")
+    named = f"TITLE = {title!r}\n" if title else ""
+    (folder / "settings_page.py").write_text(
+        text or SETTINGS_SECTION.replace("TITLE = 'Echo settings'\n", named)
+    )
+    return folder / "saved.txt"
+
+
+@pytest.fixture
+def with_settings() -> WithSettings:
+    """Gives a tool a settings card: with_settings(server, "echo-x", "Echo settings")."""
+    return _with_settings
+
+
+@pytest.fixture
+def no_setup_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No machine checks to run, so the Settings page's strip says everything is set up."""
+    from shed import setup_report
+
+    monkeypatch.setattr(setup_report, "setup_sections", lambda machine: [])

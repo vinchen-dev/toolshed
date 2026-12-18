@@ -9,8 +9,8 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import { SidebarTrigger } from "@/components/ui/sidebar";
-import { type PageAnswer, Refusal } from "./api";
-import { type SettingsData, tabLabel } from "./pages/Settings";
+import { type PageAnswer, Refusal, type SettingsData } from "./api";
+import { tabLabel } from "./kit";
 
 export interface Crumb {
   label: string;

@@ -44,6 +44,17 @@ interface PageHead {
   strip?: SetupStripData;
 }
 
+export interface SettingsTab {
+  key: string;
+  label: string;
+}
+
+/** The Settings page's answer: its tabs and the key of the one on screen, beside that tab's own data. */
+export interface SettingsData {
+  tab: string;
+  tabs: SettingsTab[];
+}
+
 /** A page whose HTML the server builds (embedded), or one the app draws itself from data. */
 export type PageAnswer = PageHead & ({ kind: "html"; html: string } | { kind: "data"; data: unknown });
 

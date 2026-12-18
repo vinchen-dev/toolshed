@@ -3,22 +3,11 @@ import { Link } from "react-router";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import type { SettingsData, SettingsTab } from "../api";
 import { Embedded } from "../Embedded";
-import { PageHeading, SectionCard, StatusContext } from "../kit";
+import { PageHeading, SectionCard, StatusContext, Stopped } from "../kit";
 import { setTheme, type Theme, useTheme } from "../theme";
-import { Stopped } from "./Jobs";
-import { type FeaturesData, FeaturesTab, type MachineData, MachineTab } from "./Setup";
-
-export interface SettingsTab {
-  key: string;
-  label: string;
-}
-
-/** The Settings page's answer: its tabs and the key of the one on screen, beside that tab's own data. */
-export interface SettingsData {
-  tab: string;
-  tabs: SettingsTab[];
-}
+import { type FeaturesData, FeaturesTab, type MachineData, MachineTab } from "./SettingsSetup";
 
 interface ScheduledJob {
   name: string;
@@ -55,11 +44,6 @@ const THEMES: [Theme, string, string][] = [
   ["light", "Light", "Always light."],
   ["dark", "Dark", "Always dark."],
 ];
-
-/** The label of the tab on screen, which the trail ends with. */
-export function tabLabel(data: SettingsData): string {
-  return data.tabs.find((tab) => tab.key === data.tab)?.label ?? data.tab;
-}
 
 /** One grey bar of tab links that wraps at narrow widths; each tab is an address, so back and forward work. */
 function TabBar({ tabs, shown }: { tabs: SettingsTab[]; shown: string }) {

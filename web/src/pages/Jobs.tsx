@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAction } from "../actions";
-import { Countdown, NoticeLine, PageHeading, SectionCard, StatusPill, when } from "../kit";
+import { Countdown, NoticeLine, PageHeading, SectionCard, StatusPill, Stopped, when } from "../kit";
 import { ago, took } from "../time";
 import { JobsSummary } from "./JobsSummary";
 
@@ -61,19 +61,6 @@ export function RunNow({ job, run }: { job: string; run: (address: string) => Pr
       </Button>
     </form>
   );
-}
-
-/** Why a job will not run: its feature is switched off, or else it is disabled. */
-export function Stopped({ offFeature }: { offFeature: string | null }) {
-  if (offFeature) {
-    return (
-      <span className="whitespace-normal text-muted-foreground">
-        off: feature {offFeature} is off ·{" "}
-        <code className="rounded bg-muted px-1 font-mono text-xs">shed features on {offFeature}</code>
-      </span>
-    );
-  }
-  return <span className="text-muted-foreground">disabled</span>;
 }
 
 /** When the job runs next: a countdown, or why it will not run. */

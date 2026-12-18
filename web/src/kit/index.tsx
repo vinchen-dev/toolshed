@@ -6,6 +6,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import type { SettingsData } from "../api";
 import { epochSeconds, untilText } from "../time";
 
 // A tool component takes the shared components from here, never from their own files.
@@ -223,3 +224,21 @@ export function TableFrame({ children }: { children: ReactNode }) {
 
 /** The header cell look of a framed table: small, muted and kept in view while its rows scroll. */
 export const FRAME_HEAD = "sticky top-0 z-[1] h-8 bg-muted px-3 font-medium text-muted-foreground text-xs";
+
+/** Why a job will not run: its feature is switched off, or else it is disabled. */
+export function Stopped({ offFeature }: { offFeature: string | null }) {
+  if (offFeature) {
+    return (
+      <span className="whitespace-normal text-muted-foreground">
+        off: feature {offFeature} is off ·{" "}
+        <code className="rounded bg-muted px-1 font-mono text-xs">shed features on {offFeature}</code>
+      </span>
+    );
+  }
+  return <span className="text-muted-foreground">disabled</span>;
+}
+
+/** The label of the tab on screen, which the trail ends with. */
+export function tabLabel(data: SettingsData): string {
+  return data.tabs.find((tab) => tab.key === data.tab)?.label ?? data.tab;
+}

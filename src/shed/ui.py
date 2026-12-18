@@ -661,9 +661,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urlsplit(self.path).path.rstrip("/") or "/"
         if path.startswith("/api/ui/"):
-            from shed import ui_api  # local: it imports this module
+            from shed import ui_actions  # local: it imports this module
 
-            return ui_api.post(self, path)
+            return ui_actions.post(self, path)
         if m := _EVENT.match(path):
             return self._agent_event(m.group(1))
         self._not_found(path)

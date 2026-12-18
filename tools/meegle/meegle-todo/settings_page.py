@@ -13,12 +13,12 @@ from shed.ui import esc
 
 from . import record as records
 from . import settings
+from .page import UNKNOWN, days, plural, weekly_choices
 from .settings import Settings
 
 TITLE = "Meegle to-do"
 ROUTE = "/settings/meegle/meegle-todo"
 FORM = "meegle-settings"
-UNKNOWN = "Unknown request; nothing was changed"
 BAD_HOUR = "The reminder hour must be a whole hour from 0 to 23; nothing was changed"
 BAD_DAYS = "Reminder days must be weekdays or every day; nothing was changed"
 BAD_UNTOUCHED = "Untouched after must be from 1 to 30 days; nothing was changed"
@@ -50,14 +50,6 @@ SWITCHES = {
 }
 
 
-def days(count: int) -> str:
-    return f"{count} day{'' if count == 1 else 's'}"
-
-
-def plural(count: int, word: str) -> str:
-    return f"{count} {word}{'' if count == 1 else 's'}"
-
-
 def _switch(name: str, on: bool) -> str:
     action = "off" if on else "on"
     return (
@@ -80,16 +72,6 @@ def _select(name: str, label: str, options: list[tuple[str, str]], chosen: str) 
         f'<select id="{name}" name="{name}" form="{FORM}" aria-label="{esc(label)}" {SELECT}>'
         f"{_options(options, chosen)}</select>"
     )
-
-
-def weekly_choices(record: records.Record) -> list[tuple[str, str]]:
-    """Off, then each space and type the job has seen, as "<space key>/<type key>" and its label."""
-    seen = []
-    for key, type_name in record.types.items():
-        space = record.spaces.get(key.partition("/")[0])
-        if space is not None:
-            seen.append((key, f"{space.name} · {type_name}"))
-    return [("", "Off"), *sorted(seen, key=lambda pair: pair[1])]
 
 
 def _weekly_row(config: Settings, record: records.Record) -> str:

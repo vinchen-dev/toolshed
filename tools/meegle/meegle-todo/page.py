@@ -15,12 +15,12 @@ from shed.ui import esc, pill
 from . import record as records
 from . import settings
 from .settings import Settings
-from .settings_page import UNKNOWN, days, plural, weekly_choices
 from .tool import untouched
 
 TITLE = "Meegle to-do"
 ICON = "square-check"
 ROUTE = "/page/meegle-todo"
+UNKNOWN = "Unknown request; nothing was changed"
 CRON = '[jobs.meegle-todo]\ntool = "meegle-todo"\nevery = "15m"\nargs = { notify = true }\nkeep = 300'
 POINTER = (
     '<p class="muted">Settings for this page are in <a href="/settings/meegle">Settings › Meegle</a>.</p>'
@@ -30,6 +30,24 @@ POINTER = (
 def now() -> float:
     """The wall clock, as a seam for tests: what counts as untouched depends on it."""
     return time.time()
+
+
+def days(count: int) -> str:
+    return f"{count} day{'' if count == 1 else 's'}"
+
+
+def plural(count: int, word: str) -> str:
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+def weekly_choices(record: records.Record) -> list[tuple[str, str]]:
+    """Off, then each space and type the job has seen, as "<space key>/<type key>" and its label."""
+    seen = []
+    for key, type_name in record.types.items():
+        space = record.spaces.get(key.partition("/")[0])
+        if space is not None:
+            seen.append((key, f"{space.name} · {type_name}"))
+    return [("", "Off"), *sorted(seen, key=lambda pair: pair[1])]
 
 
 def _facts(record: records.Record, config: Settings, at: int) -> str:

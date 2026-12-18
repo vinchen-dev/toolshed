@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import http.client
 import json
-import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -18,50 +17,15 @@ import pytest
 from shed.ui import UIServer
 
 Tree = Callable[..., Path]  # the feature_tree fixture
+WithSettings = Callable[..., Path]  # the with_settings fixture
 NOW = datetime(2026, 12, 18, 9, 30, tzinfo=UTC)
-SETTINGS_PAGE = """from pathlib import Path
-from shed import ToolError
-TITLE = 'Echo settings'
-SAVED = Path(__file__).with_name('saved.txt')
-def section(query):
-    saved = SAVED.read_text() if SAVED.exists() else 'nothing'
-    return f'<p class="saved">saved: {saved}, q {query.get("q", "-")}</p>'
-def submit(form):
-    if form.get('value') == 'bad':
-        raise ToolError('that value is refused')
-    SAVED.write_text(form.get('value', ''))
-    return 'saved ' + form.get('value', '')
-"""
-"""A tool's settings section that shows and saves one value, and refuses "bad"."""
 
 
 @pytest.fixture
-def server(tmp_path: Path, feature_tree: Tree, monkeypatch: pytest.MonkeyPatch) -> Iterator[UIServer]:
-    """A dashboard with one job (echo) on a fake home, one frozen clock and no machine checks to run."""
-    from shed import setup_report
-
+def server(app_server: UIServer, no_setup_checks: None, monkeypatch: pytest.MonkeyPatch) -> UIServer:
+    """The dashboard with one job (echo), one frozen clock and no machine checks to run."""
     monkeypatch.setattr("shed.cron.local_now", lambda: NOW)
-    monkeypatch.setattr(setup_report, "setup_sections", lambda machine: [])
-    tools = feature_tree(tmp_path / "tools", "kit", "echo-x", "zeta-x").parent
-    cron = tmp_path / "cron.toml"
-    cron.write_text('[jobs.echo]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "hi", upper = true }\n')
-    srv = UIServer(
-        ("127.0.0.1", 0),
-        cron_file=cron,
-        state_dir=tmp_path / "state",
-        tools_dir=tools,
-        home=tmp_path / "home",
-    )
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    yield srv
-    srv.stop()
-
-
-def with_settings(server: UIServer, tool: str, text: str = SETTINGS_PAGE) -> Path:
-    """Give a tool of the tree a settings_page.py; the path of the value its section saves."""
-    (folder,) = server.tools_dir.glob(f"*/{tool}")
-    (folder / "settings_page.py").write_text(text)
-    return folder / "saved.txt"
+    return app_server
 
 
 def send(server: UIServer, address: str, form: dict[str, str], **headers: str) -> tuple[int, Any]:
@@ -228,7 +192,7 @@ def test_settings_answers_this_machine_only_before_any_check_runs(
 
 
 def test_each_switched_on_feature_whose_tools_have_settings_gets_a_tab_before_jobs(
-    server: UIServer, feature_tree: Tree
+    server: UIServer, feature_tree: Tree, with_settings: WithSettings
 ) -> None:
     tools = server.tools_dir
     (tools / "kit" / "feature.toml").write_text(
@@ -254,26 +218,31 @@ def test_each_switched_on_feature_whose_tools_have_settings_gets_a_tab_before_jo
 
 
 def test_a_feature_tab_holds_each_tools_section_in_tool_name_order_with_the_page_query(
-    server: UIServer, feature_tree: Tree
+    server: UIServer, feature_tree: Tree, with_settings: WithSettings
 ) -> None:
     feature_tree(server.tools_dir, "kit", "alpha-x")
-    with_settings(server, "zeta-x", SETTINGS_PAGE.replace("Echo settings", "Zeta settings"))
-    with_settings(server, "echo-x", SETTINGS_PAGE.replace("TITLE = 'Echo settings'\n", ""))
+    with_settings(server, "zeta-x", "Zeta settings")
+    with_settings(server, "echo-x", None)
 
     status, answer = fetch(f"{server.url()}/api/ui/settings/kit?q=find")
 
     data = answer["data"]
     assert status == 200 and data["tab"] == "kit" and answer["strip"]["headline"] == "Everything is set up"
-    assert data["tool_settings"] == [
-        {"tool": "echo-x", "title": "echo-x", "html": '<p class="saved">saved: nothing, q find</p>'},
-        {"tool": "zeta-x", "title": "Zeta settings", "html": '<p class="saved">saved: nothing, q find</p>'},
+    cards = data["tool_settings"]
+    assert [(card["tool"], card["title"]) for card in cards] == [
+        ("echo-x", "echo-x"),
+        ("zeta-x", "Zeta settings"),
     ]
+    for card in cards:
+        assert card["html"].startswith('<p class="saved">saved: nothing</p><p class="query">q find</p><form ')
 
 
-def test_a_broken_settings_section_shows_its_error_and_the_others_still_show(server: UIServer) -> None:
-    with_settings(server, "echo-x", "raise RuntimeError('the import broke')\n")
+def test_a_broken_settings_section_shows_its_error_and_the_others_still_show(
+    server: UIServer, with_settings: WithSettings
+) -> None:
+    with_settings(server, "echo-x", text="raise RuntimeError('the import broke')\n")
     with_settings(
-        server, "zeta-x", SETTINGS_PAGE.replace("def section(query):\n", "def section(query):\n    1 / 0\n")
+        server, "zeta-x", text="def section(query):\n    return 1 / 0\ndef submit(form):\n    return ''\n"
     )
 
     data = fetch(f"{server.url()}/api/ui/settings/kit")[1]["data"]
@@ -284,7 +253,9 @@ def test_a_broken_settings_section_shows_its_error_and_the_others_still_show(ser
     ]
 
 
-def test_a_feature_without_a_tab_is_not_found(server: UIServer, feature_tree: Tree) -> None:
+def test_a_feature_without_a_tab_is_not_found(
+    server: UIServer, feature_tree: Tree, with_settings: WithSettings
+) -> None:
     feature_tree(server.tools_dir, "late", "late-x", starter=False)
     with_settings(server, "late-x")
 
@@ -292,7 +263,9 @@ def test_a_feature_without_a_tab_is_not_found(server: UIServer, feature_tree: Tr
     assert fetch(f"{server.url()}/api/ui/settings/kit") == (404, {"error": "settings tab kit"})
 
 
-def test_a_save_hands_the_form_to_the_tool_and_answers_its_notice_or_error(server: UIServer) -> None:
+def test_a_save_hands_the_form_to_the_tool_and_answers_its_notice_or_error(
+    server: UIServer, with_settings: WithSettings
+) -> None:
     saved = with_settings(server, "echo-x")
 
     assert send(server, "/settings/kit/echo-x", {"value": "x"}) == (200, {"notice": "saved x"})
@@ -311,7 +284,7 @@ def test_a_save_hands_the_form_to_the_tool_and_answers_its_notice_or_error(serve
     ],
 )
 def test_a_save_from_elsewhere_or_too_large_is_refused_and_writes_nothing(
-    server: UIServer, headers: dict[str, str], status: int
+    server: UIServer, headers: dict[str, str], status: int, with_settings: WithSettings
 ) -> None:
     saved = with_settings(server, "echo-x")
 
@@ -319,7 +292,9 @@ def test_a_save_from_elsewhere_or_too_large_is_refused_and_writes_nothing(
     assert not saved.exists()
 
 
-def test_a_save_over_64_kib_is_refused_before_it_is_read(server: UIServer) -> None:
+def test_a_save_over_64_kib_is_refused_before_it_is_read(
+    server: UIServer, with_settings: WithSettings
+) -> None:
     saved = with_settings(server, "echo-x")
 
     too_large = (413, {"error": "That form is too large."})
@@ -327,7 +302,9 @@ def test_a_save_over_64_kib_is_refused_before_it_is_read(server: UIServer) -> No
     assert not saved.exists()
 
 
-def test_a_save_refused_by_its_origin_says_where_to_open_the_tab(server: UIServer) -> None:
+def test_a_save_refused_by_its_origin_says_where_to_open_the_tab(
+    server: UIServer, with_settings: WithSettings
+) -> None:
     with_settings(server, "echo-x")
     port = server.server_address[1]
 
@@ -356,7 +333,7 @@ def test_a_save_refused_by_its_origin_says_where_to_open_the_tab(server: UIServe
     ],
 )
 def test_a_save_to_a_tool_without_settings_there_is_not_found_and_writes_nothing(
-    server: UIServer, feature_tree: Tree, address: str, error: str
+    server: UIServer, feature_tree: Tree, address: str, error: str, with_settings: WithSettings
 ) -> None:
     feature_tree(server.tools_dir, "abc", "abc-x")
     feature_tree(server.tools_dir, "late", "late-x", starter=False)
