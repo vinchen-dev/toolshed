@@ -42,7 +42,7 @@ export function trailFor(here: string, answer: PageAnswer | undefined, error: un
     return [{ label: "Jobs", to: "/" }, name, ...(run ? [{ label: decodeURIComponent(run[2]) }] : [])];
   }
   if (answer.kind === "data" && /^\/settings(\/|$)/.test(here)) {
-    return [{ label: "Settings", to: "/settings" }, { label: tabLabel(answer.data as SettingsData) }];
+    return [{ label: "Settings", to: "/settings" }, { label: tabLabel(here, answer.data as SettingsData) }];
   }
   if (answer.kind === "html") return [{ label: answer.title }];
   return [{ label: DRAWN[here] ?? "Not found" }];

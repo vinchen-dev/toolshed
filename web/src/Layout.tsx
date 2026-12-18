@@ -7,7 +7,7 @@ import { getJSON, type PageAnswer, Refusal, type SettingsData, type Shell } from
 import { busy } from "./busy";
 import { Embedded } from "./Embedded";
 import { HeaderBar, problemTitle, trailFor } from "./HeaderBar";
-import { PageHeading, StatusContext } from "./kit";
+import { Loading, PageHeading, StatusContext } from "./kit";
 import { Job, type JobData } from "./pages/Job";
 import { Jobs, type JobsData } from "./pages/Jobs";
 import { Run, type RunPageData } from "./pages/Run";
@@ -70,12 +70,19 @@ function NotFound({ what }: { what: string }) {
   );
 }
 
+/** Whether two addresses show the same page: the same address, or two tabs of Settings. */
+function samePage(before: string, now: string): boolean {
+  const settings = /^\/settings(\/|$)/;
+  return before === now || (settings.test(before) && settings.test(now));
+}
+
 /** A page the app draws itself, by its address. */
 function Drawn({ here, data }: { here: string; data: unknown }) {
   if (here === "/") return <Jobs data={data as JobsData} />;
   if (here === "/tools") return <Tools data={data as ToolsData} />;
   if (here === "/tunnels") return <Tunnels data={data as TunnelsData} />;
-  if (here === "/settings" || here.startsWith("/settings/")) return <Settings data={data as SettingsData} />;
+  if (here === "/settings" || here.startsWith("/settings/"))
+    return <Settings here={here} data={data as SettingsData} />;
   if (/^\/jobs\/[^/]+\/runs\/[^/]+$/.test(here)) return <Run data={data as RunPageData} />;
   if (/^\/jobs\/[^/]+$/.test(here)) return <Job data={data as JobData} />;
   return <NotFound what={here} />;
@@ -96,11 +103,13 @@ export function Layout() {
     queryFn: () => getJSON<PageAnswer>(`/api/ui${here}${location.search}`),
     refetchInterval: (query) => (query.state.data?.refresh_s ?? 30) * 1000,
     retry: false,
-    // A new query string on the same page keeps that page on screen, with its notice, until the answer comes.
+    // A new query string on the same page, or another Settings tab, keeps the page on screen until the answer
+    // comes, so only its content changes.
     placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[1] === here ? previous : undefined,
+      previousQuery && samePage(String(previousQuery.queryKey[1]), here) ? previous : undefined,
   });
   const answer = page.data;
+  const loading = page.isPlaceholderData || (!answer && !page.error);
   const stale = shell.data?.build && __BUILD__ !== "dev" && shell.data.build !== __BUILD__;
 
   useEffect(() => {
@@ -138,15 +147,22 @@ export function Layout() {
         <StatusContext value={status}>
           <main
             id="main"
-            data-stamp={answer?.stamp}
+            data-stamp={page.isPlaceholderData ? undefined : answer?.stamp}
+            aria-busy={loading || undefined}
             className="mx-auto w-full min-w-0 max-w-[1440px] px-4 pt-5 pb-8 md:px-6 md:pt-6"
           >
-            {answer?.kind === "data" ? (
-              <Drawn here={here} data={answer.data} />
-            ) : answer ? (
-              <Embedded key={`${here}${location.search}`} head={answer.head ?? ""} html={answer.html} />
+            {answer ? (
+              <div className="animate-in fade-in duration-200">
+                {answer.kind === "data" ? (
+                  <Drawn here={here} data={answer.data} />
+                ) : (
+                  <Embedded key={`${here}${location.search}`} head={answer.head ?? ""} html={answer.html} />
+                )}
+              </div>
+            ) : page.error ? (
+              <Problem error={page.error} />
             ) : (
-              page.error && <Problem error={page.error} />
+              <Loading page />
             )}
           </main>
         </StatusContext>

@@ -5,6 +5,7 @@ import { createContext, type ReactNode, useContext, useEffect, useId, useState }
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import type { SettingsData } from "../api";
 import { epochSeconds, untilText } from "../time";
@@ -238,7 +239,46 @@ export function Stopped({ offFeature }: { offFeature: string | null }) {
   return <span className="text-muted-foreground">disabled</span>;
 }
 
-/** The label of the tab on screen, which the trail ends with. */
-export function tabLabel(data: SettingsData): string {
-  return data.tabs.find((tab) => tab.key === data.tab)?.label ?? data.tab;
+/** The Settings tab the address names: `/settings/<key>`, or the first tab for `/settings` itself. */
+export function shownTab(here: string, data: SettingsData): string {
+  return here.split("/")[2] || (data.tabs[0]?.key ?? data.tab);
+}
+
+/** The label of the tab the address names, which the trail ends with even before that tab's data lands. */
+export function tabLabel(here: string, data: SettingsData): string {
+  const key = shownTab(here, data);
+  return data.tabs.find((tab) => tab.key === key)?.label ?? key;
+}
+
+/** A card's worth of grey bars. */
+function LoadingCard() {
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border p-4">
+      <Skeleton className="h-5 w-40 max-w-full" />
+      <Skeleton className="h-4 w-full" />
+      <Skeleton className="h-4 w-11/12" />
+      <Skeleton className="h-4 w-3/4" />
+    </div>
+  );
+}
+
+/** What a page, or a Settings tab, shows while its answer is on the way: pulsing bars, announced as loading.
+ * They fade in after 150 ms, so an answer that comes sooner never flashes them (reduced motion shows them still). */
+export function Loading({ page = false }: { page?: boolean }) {
+  return (
+    <div
+      role="status"
+      aria-label="Loading"
+      className="flex flex-col gap-5 animate-in fade-in fill-mode-backwards delay-150 duration-300"
+    >
+      {page && (
+        <div className="flex flex-col gap-2">
+          <Skeleton className="h-7 w-56 max-w-full" />
+          <Skeleton className="h-4 w-96 max-w-full" />
+        </div>
+      )}
+      <LoadingCard />
+      <LoadingCard />
+    </div>
+  );
 }

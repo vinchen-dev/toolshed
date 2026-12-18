@@ -5,7 +5,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import type { SettingsData, SettingsTab } from "../api";
 import { Embedded } from "../Embedded";
-import { PageHeading, SectionCard, StatusContext, Stopped } from "../kit";
+import { Loading, PageHeading, SectionCard, StatusContext, Stopped, shownTab } from "../kit";
 import { setTheme, type Theme, useTheme } from "../theme";
 import { type FeaturesData, FeaturesTab, type MachineData, MachineTab } from "./SettingsSetup";
 
@@ -201,13 +201,23 @@ function TabBody({ data }: { data: SettingsData }) {
   return null;
 }
 
-/** The Settings page: every setup and configuration screen as a tab, each at its own address. */
-export function Settings({ data }: { data: SettingsData }) {
+/**
+ * The Settings page: every setup and configuration screen as a tab, each at its own address. A new tab is
+ * marked at once and its content loads in place, while the heading, the status box and the tabs stay put.
+ */
+export function Settings({ here, data }: { here: string; data: SettingsData }) {
+  const shown = shownTab(here, data);
   return (
     <>
       <PageHeading title="Settings" subtitle={SUBTITLE} />
-      <TabBar tabs={data.tabs} shown={data.tab} />
-      <TabBody key={data.tab} data={data} />
+      <TabBar tabs={data.tabs} shown={shown} />
+      {shown === data.tab ? (
+        <div key={data.tab} className="animate-in fade-in duration-200">
+          <TabBody data={data} />
+        </div>
+      ) : (
+        <Loading />
+      )}
     </>
   );
 }

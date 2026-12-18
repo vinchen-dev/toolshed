@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -201,6 +202,69 @@ def test_at_phone_width_the_tabs_fit_and_no_tab_scrolls_sideways(
         box = link.bounding_box()
         assert box is not None and box["x"] + box["width"] <= 390, link.inner_text()
     assert browser_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def held(monkeypatch: pytest.MonkeyPatch, module: object, name: str) -> threading.Event:
+    """Hold the dashboard's answer that calls `module.name` until the returned event is set."""
+    gate, real = threading.Event(), getattr(module, name)
+
+    def wait_then(*args: object) -> object:
+        gate.wait(10)
+        return real(*args)
+
+    monkeypatch.setattr(module, name, wait_then)
+    return gate
+
+
+def test_changing_tab_keeps_the_page_and_shows_a_loading_placeholder_until_the_tab_arrives(
+    app_server: UIServer, browser_page: Page, no_setup_checks: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from shed import ui_settings
+
+    page, main = browser_page, browser_page.locator("main")
+    open_app(page, app_server, "/settings/machine")
+    expect(main.get_by_role("button", name="Set up this machine")).to_be_visible()
+    page.evaluate("document.querySelector('main h1').dataset.kept = 'yes'")
+    gate = held(monkeypatch, ui_settings, "jobs_tab")
+
+    tab_bar(page).get_by_role("link", name="Jobs").click()
+    expect(tab_bar(page).locator("[aria-current=page]")).to_have_text("Jobs")
+    expect(page.get_by_role("navigation", name="breadcrumb").locator("[aria-current=page]")).to_have_text(
+        "Jobs"
+    )
+    loading = main.get_by_role("status", name="Loading")
+    expect(loading).to_be_visible()
+    expect(loading.locator("[data-slot=skeleton]").first).to_be_visible()
+    expect(main).to_have_attribute("aria-busy", "true")
+    expect(main.get_by_role("button", name="Set up this machine")).to_have_count(0)
+    expect(page.locator("#status-box [role=status]")).to_have_text("Everything is set up")
+    expect(main.locator("h1[data-kept=yes]")).to_have_text("Settings")  # the same heading, never drawn again
+
+    gate.set()
+    expect(main.get_by_role("region", name="Schedule")).to_be_visible()
+    expect(loading).to_have_count(0)
+    expect(main).not_to_have_attribute("aria-busy", "true")
+    expect(main.locator("h1[data-kept=yes]")).to_have_text("Settings")
+    assert page.evaluate("window.__still === true")
+
+
+def test_another_page_shows_a_loading_placeholder_instead_of_the_page_before(
+    app_server: UIServer, browser_page: Page, no_setup_checks: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from shed import ui_data
+
+    page, main = browser_page, browser_page.locator("main")
+    open_app(page, app_server, "/settings/machine")
+    gate = held(monkeypatch, ui_data, "tools_page")
+
+    page.get_by_role("navigation", name="Main").get_by_role("link", name="Tools").click()
+    expect(main.get_by_role("status", name="Loading")).to_be_visible()
+    expect(main.locator("h1")).to_have_count(0)
+    expect(tab_bar(page)).to_have_count(0)
+
+    gate.set()
+    expect(main.locator("h1")).to_have_text(re.compile(r"^Tools\b"))  # the count of tools follows
+    expect(main.get_by_role("status", name="Loading")).to_have_count(0)
 
 
 # --- This machine and Features ------------------------------------------------------------------------

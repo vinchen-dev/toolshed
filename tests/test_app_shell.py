@@ -484,8 +484,9 @@ def test_at_phone_width_no_page_scrolls_sideways(
     with_view(app_server)
     with_tabs(app_server)
     browser_page.set_viewport_size({"width": 390, "height": 844})
-    open_app(browser_page, app_server, address, ready="main > *")
-    expect(browser_page.locator("main > *").first).to_be_attached()
+    loaded = "main:not([aria-busy]) > *"  # the page itself, not the loading placeholder
+    open_app(browser_page, app_server, address, ready=loaded)
+    expect(browser_page.locator(loaded).first).to_be_attached()
     assert browser_page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
