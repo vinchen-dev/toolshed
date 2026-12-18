@@ -1,4 +1,5 @@
-"""The dashboard's Setup page as data: what this machine has installed and wired, and what fixes the rest.
+"""The This machine and Features tabs of the dashboard's Settings as data: what this machine has installed
+and wired, and what fixes the rest.
 
 Every check reads files or looks a command up on PATH; nothing is installed, written or started. The machine
 is passed in, so tests describe a fake one and no check depends on the real home folder.
@@ -84,7 +85,7 @@ class Machine:
 
 @dataclass(frozen=True, slots=True)
 class FeatureRow:
-    """One feature on the Setup tab: its switch, its state and what it still has installed."""
+    """One feature on the Features tab of Settings: its switch, its state and what it still has installed."""
 
     name: str
     description: str

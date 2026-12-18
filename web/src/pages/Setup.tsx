@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { useAction } from "../actions";
 import type { ActionAnswer } from "../api";
-import { NoticeLine, PageHeading, Pill, SectionCard } from "../kit";
+import { NoticeLine, Pill, SectionCard } from "../kit";
 import { CopyButton } from "../kit/ResultView";
 
 type SetupState = "ok" | "attention" | "missing" | "absent";
@@ -53,9 +53,14 @@ interface Popup {
   boxes: { kind: string; label: string; detail: string; checked: boolean }[];
 }
 
-export interface SetupData {
-  features: { on: number; rows: FeatureRow[]; problems: { name: string; label: string; detail: string }[] };
+/** What the This machine tab of Settings shows: the setup sections. */
+export interface MachineData {
   sections: Section[];
+}
+
+/** What the Features tab of Settings shows: the switches, and the uninstall pop-up while one is offered. */
+export interface FeaturesData {
+  features: { on: number; rows: FeatureRow[]; problems: { name: string; label: string; detail: string }[] };
   popup: Popup | null;
 }
 
@@ -70,15 +75,18 @@ const LEGEND: [SetupState, string, string][] = [
 ];
 const BUTTON_NOTE =
   "opens Terminal and runs `uv run shed update`, the one sudo step if it is needed, then `shed start`, " +
-  "so Claude Code and Codex pick up the switches below";
+  "so Claude Code and Codex pick up the feature switches";
 const FEATURES_NOTE =
-  "a switch takes effect as you flip it; Claude Code and Codex pick it up when you press Set up this machine";
+  "a switch takes effect as you flip it; Claude Code and Codex pick it up when you press Set up this machine " +
+  "on This machine";
 const UNINSTALL_BODY =
   "Its tools, scheduled jobs and MCP server have stopped, and the rest stays installed, so switching it back on " +
   "brings everything back at once. Uninstall removes what it set up on this machine.";
 
 const CODE = "rounded bg-muted px-1 font-mono text-xs";
-/** Header cells of the Setup tables: the titles come lower-case from the tools, shown with a capital. */
+/** The Features tab's address, where the uninstall pop-up returns. */
+const FEATURES = "/settings/features";
+/** Header cells of the setup tables: the titles come lower-case from the tools, shown with a capital. */
 const HEAD = "h-9 px-3 text-muted-foreground text-xs first-letter:uppercase first:pl-4";
 const BODY = "[&_td]:px-3 [&_td]:py-2 [&_td]:align-top [&_td:last-child]:pr-4";
 /** A row tint for a state that needs the owner, so a problem stands out down the table. */
@@ -139,7 +147,7 @@ function FeatureSwitch({ row, run }: { row: FeatureRow; run: Run }) {
   );
 }
 
-function Features({ data, run }: { data: SetupData; run: Run }) {
+function Features({ data, run }: { data: FeaturesData; run: Run }) {
   const titles = ["on", "feature", "state", "tools", "what it is for", "needs", "fix"];
   return (
     <Table className="text-[13.5px]">
@@ -242,7 +250,7 @@ function Uninstall({ popup, run }: { popup: Popup; run: Run }) {
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) void navigate("/setup");
+        if (!open) void navigate(FEATURES);
       }}
     >
       <DialogContent className="sm:max-w-lg">
@@ -252,7 +260,7 @@ function Uninstall({ popup, run }: { popup: Popup; run: Run }) {
           className="flex flex-col gap-4"
           onSubmit={(event) => {
             const fields = fieldsOf(event);
-            void run("/setup/uninstall", fields).then(() => navigate("/setup"));
+            void run("/setup/uninstall", fields).then(() => navigate(FEATURES));
           }}
         >
           <input type="hidden" name="name" value={popup.name} />
@@ -289,7 +297,7 @@ function Uninstall({ popup, run }: { popup: Popup; run: Run }) {
           </p>
           <DialogFooter>
             <Button asChild variant="outline">
-              <Link to="/setup">Keep it installed</Link>
+              <Link to={FEATURES}>Keep it installed</Link>
             </Button>
             <Button type="submit">Uninstall in Terminal</Button>
           </DialogFooter>
@@ -299,15 +307,12 @@ function Uninstall({ popup, run }: { popup: Popup; run: Run }) {
   );
 }
 
-/** The Setup tab: what this machine has installed and wired, the feature switches, and the setup button. */
-export function Setup({ data }: { data: SetupData }) {
+/** The This machine tab of Settings: the setup button, the legend, and what this machine has installed and wired;
+ * each problem names the command that fixes it. */
+export function MachineTab({ data }: { data: MachineData }) {
   const { notice, run } = useAction();
   return (
     <>
-      <PageHeading
-        title="Setup"
-        subtitle="what this machine has installed and wired; each problem names the command that fixes it"
-      />
       <NoticeLine notice={notice} />
       <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2">
         <form method="post" action="/setup/run" onSubmit={(event) => void run("/setup/run", fieldsOf(event))}>
@@ -324,13 +329,6 @@ export function Setup({ data }: { data: SetupData }) {
           </li>
         ))}
       </ul>
-      <SectionCard
-        title="Features"
-        note={`${data.features.on} of ${data.features.rows.length} on · ${FEATURES_NOTE}`}
-        flush
-      >
-        <Features data={data} run={run} />
-      </SectionCard>
       {data.sections.map((section) => (
         <SectionCard
           key={section.title}
@@ -347,6 +345,23 @@ export function Setup({ data }: { data: SetupData }) {
           )}
         </SectionCard>
       ))}
+    </>
+  );
+}
+
+/** The Features tab of Settings: a switch per feature, and the uninstall pop-up after one is switched off. */
+export function FeaturesTab({ data }: { data: FeaturesData }) {
+  const { notice, run } = useAction();
+  return (
+    <>
+      <NoticeLine notice={notice} />
+      <SectionCard
+        title="Features"
+        note={`${data.features.on} of ${data.features.rows.length} on · ${FEATURES_NOTE}`}
+        flush
+      >
+        <Features data={data} run={run} />
+      </SectionCard>
       {data.popup && <Uninstall popup={data.popup} run={run} />}
     </>
   );

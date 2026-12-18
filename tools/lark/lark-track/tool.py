@@ -2,8 +2,7 @@
 record, threads where someone posted after the owner, and what the owner added with a track request.
 
 Each one stays ongoing until the owner resolves it, with a Done reaction on the personal bot's message about
-it or on the Tracked tab of the dashboard's Lark messages page. record.py keeps the list and sources.py
-finds what to add.
+it or on the dashboard's Lark messages page. record.py keeps the list and sources.py finds what to add.
 """
 
 from __future__ import annotations

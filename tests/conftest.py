@@ -194,7 +194,7 @@ def browser_page(chromium: Any) -> Iterator[Any]:
 
 @pytest.fixture
 def app_server(tmp_path: Path, feature_tree: FeatureTree) -> Iterator[Any]:
-    """A dashboard with one job (echo, running kit/echo-x), its Setup tab on a fake home."""
+    """A dashboard with one job (echo, running kit/echo-x), its Settings page on a fake home."""
     from shed.ui import UIServer
 
     tools = feature_tree(tmp_path / "tools", "kit", "echo-x", "zeta-x").parent

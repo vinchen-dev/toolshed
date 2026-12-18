@@ -151,7 +151,7 @@ def test_a_jobs_page_shows_its_latest_result_history_and_settings(
     expect(region.locator("h3")).to_have_text("args")
     args = region.locator("dl").last
     assert args.locator("dd").all_inner_texts() == ["hi", "yes"]
-    expect(region.locator("p").last).to_have_text(
+    expect(region.get_by_text(re.compile("^Edit "))).to_have_text(
         f"Edit {CRON_FILE} to change these; the scheduler reads it on every tick."
     )
 
@@ -232,7 +232,10 @@ def test_the_tools_page_lists_each_features_tools_and_their_flags_and_examples(
     expect(main.locator("h1")).to_have_text("Tools 2")
     expect(main.locator("#group-kit")).to_have_text("kit tool-shed-kit · shed mcp --group kit · 2 tools")
     expect(main.get_by_text(re.compile("^Switched off on this machine"))).to_have_text(
-        "Switched off on this machine: late. Switch them on from the Setup tab."
+        "Switched off on this machine: late. Switch them on in Settings › Features."
+    )
+    expect(main.get_by_role("link", name="Settings › Features")).to_have_attribute(
+        "href", "/settings/features"
     )
     kit = main.get_by_role("region", name=re.compile("^kit "))
     expect(kit.get_by_role("columnheader")).to_have_text(["Tool", "What it does", "Example"])
@@ -413,152 +416,6 @@ def test_a_value_typed_in_the_tunnels_box_survives_a_refresh(
     record_run(app_server)  # every page refetches
     refreshed(browser_page, app_server)
     expect(field).to_have_value("http://localhost:80")
-
-
-# --- Setup -----------------------------------------------------------------------------------------
-
-
-@pytest.fixture
-def setup_app(
-    app_server: UIServer,
-    features_list: Path,
-    feature_tree: Callable[..., Path],
-    monkeypatch: pytest.MonkeyPatch,
-) -> UIServer:
-    """kit and lark are on (so sls is too, and locked); late is off but still registered in Claude Code. The
-    sections are a tool's hostile text and an empty one, and the setup buttons open nothing."""
-    import json
-
-    from shed import SetupRow, SetupSection, setup_button, setup_report
-
-    tools = app_server.tools_dir
-    feature_tree(tools, "sls", "sls-x", starter=False)
-    feature_tree(tools, "lark", "lark-x", starter=False, needs=["sls"])
-    feature_tree(tools, "late", "late-x", starter=False)
-    features_list.write_text('on = ["kit", "lark"]\n')
-    assert app_server.home is not None
-    (app_server.home / ".claude").mkdir(parents=True)
-    late = {"command": "shed", "args": ["mcp", "--group", "late"]}
-    (app_server.home / ".claude.json").write_text(json.dumps({"mcpServers": {"tool-shed-late": late}}))
-    hostile = SetupRow(
-        "<b>name</b>",
-        "missing",
-        "<i>label</i>",
-        {"detail": "<script>alert(1)</script> run `shed update`"},
-        "a && b",
-    )
-    sections = [
-        SetupSection("Tool <x>", "the `note`", ("detail",), [hostile]),
-        SetupSection("Vault projects", "note", ("notes",), [], empty="No projects yet."),
-    ]
-    monkeypatch.setattr(setup_report, "setup_sections", lambda machine: sections)
-    monkeypatch.setattr(setup_button, "run_setup", lambda *a: "Opened Terminal to set up this machine.")
-    monkeypatch.setattr(setup_button, "run_uninstall", lambda *a: "Opened Terminal to uninstall late.")
-    return app_server
-
-
-def test_the_setup_tab_shows_each_section_and_text_from_a_tool_as_text(
-    setup_app: UIServer, browser_page: Page
-) -> None:
-    open_app(browser_page, setup_app, "/setup")
-    main = browser_page.locator("main")
-
-    expect(browser_page.locator("#status-box [role=status]")).to_have_text("1 thing is missing")
-    tool = main.locator("h2").filter(has_text="Tool <x>")
-    expect(tool).to_have_text("Tool <x> the note")
-    expect(tool.locator("code")).to_have_text("note")
-    region = main.get_by_role("region", name="Tool <x> the note")
-    expect(region.get_by_role("columnheader")).to_have_text(["piece", "state", "detail", "fix"])
-    row = region.get_by_role("row").nth(1)
-    expect(row).to_have_attribute("data-state", "missing")
-    expect(row.get_by_role("rowheader")).to_have_text("<b>name</b>")
-    expect(row.locator("[data-kind=fail]")).to_have_text("<i>label</i>")
-    expect(row.locator("td").nth(1)).to_have_text("<script>alert(1)</script> run shed update")
-    expect(row.locator("td").nth(1).locator("code")).to_have_text("shed update")
-    expect(main.locator("script")).to_have_count(0)
-    expect(main.get_by_role("region", name="Vault projects note")).to_contain_text("No projects yet.")
-    expect(main.get_by_role("list", name="Legend").locator("[data-slot=badge]")).to_have_text(
-        ["set up", "attention", "missing", "not here"]
-    )
-
-    browser_page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=setup_app.url())
-    row.get_by_role("button", name="copy").click()
-    assert browser_page.evaluate("navigator.clipboard.readText()") == "a && b"
-
-    main.get_by_role("button", name="Set up this machine").click()
-    expect(main.locator("[data-slot=alert][role=status]")).to_have_text(
-        "Opened Terminal to set up this machine."
-    )
-
-
-def test_a_feature_switch_flips_at_once_and_a_needed_feature_cannot_be_switched_off(
-    setup_app: UIServer, browser_page: Page
-) -> None:
-    open_app(browser_page, setup_app, "/setup")
-    browser_page.evaluate("window.__still = true")
-    kit = browser_page.get_by_role("row").filter(
-        has=browser_page.get_by_role("rowheader", name="kit", exact=True)
-    )
-    expect(kit.get_by_role("switch")).to_have_attribute("aria-checked", "true")
-
-    browser_page.get_by_role("switch", name="Switch kit off").click()
-    offer = browser_page.get_by_role("dialog", name="kit is off. Uninstall it too?")
-    expect(offer).to_be_visible()  # modal: the page behind is out of reach until it closes
-    browser_page.keyboard.press("Escape")
-    expect(offer).to_have_count(0)
-    expect(kit.get_by_role("switch")).to_have_attribute("aria-checked", "false")
-    expect(kit.locator("[data-slot=badge]").first).to_have_text("off")
-    expect(browser_page.get_by_role("switch", name="Switch sls off")).to_be_disabled()
-    expect(browser_page.get_by_role("row").filter(has_text="needed by lark")).to_have_count(1)
-
-    browser_page.get_by_role("switch", name="Switch kit on").press("Space")
-    expect(kit.get_by_role("switch")).to_have_attribute("aria-checked", "true")
-    expect(kit.locator("[data-slot=badge]").first).to_have_text("on")
-    assert browser_page.evaluate("window.__still === true")
-
-
-def test_the_uninstall_pop_up_keeps_its_ticks_through_a_refresh_and_can_be_closed_or_used(
-    setup_app: UIServer, browser_page: Page
-) -> None:
-    open_app(browser_page, setup_app, "/setup")
-    browser_page.get_by_role("switch", name="Switch late on").click()
-    expect(browser_page.get_by_role("switch", name="Switch late off")).to_be_visible()
-    browser_page.get_by_role("switch", name="Switch late off").click()
-    expect(browser_page).to_have_url(f"{setup_app.url()}/setup?uninstall=late")
-    dialog = browser_page.get_by_role("dialog")
-    expect(dialog.locator("h2")).to_have_text("late is off. Uninstall it too?")
-    box = dialog.get_by_role("checkbox")
-    expect(box).to_be_checked()
-    expect(dialog.locator("label b")).to_have_text("MCP server tool-shed-late")
-
-    browser_page.evaluate("window.__still = true")
-    browser_page.route(
-        "**/api/ui/shell", lambda route: route.fulfill(json={**route.fetch().json(), "build": "new"})
-    )
-    box.uncheck()
-    record_run(setup_app)  # every page refetches
-    refreshed(browser_page, setup_app)
-    expect(box).not_to_be_checked()
-    assert browser_page.evaluate("window.__still === true"), "a new build waits while the dialog is open"
-    browser_page.unroute("**/api/ui/shell")
-
-    dialog.get_by_role("link", name="Keep it installed").click()
-    expect(browser_page).to_have_url(f"{setup_app.url()}/setup")
-    expect(browser_page.get_by_role("dialog")).to_have_count(0)
-
-    open_app(browser_page, setup_app, "/setup?uninstall=late")
-    expect(browser_page.get_by_role("dialog")).to_be_visible()
-    browser_page.keyboard.press("Escape")
-    expect(browser_page).to_have_url(f"{setup_app.url()}/setup")
-    expect(browser_page.get_by_role("dialog")).to_have_count(0)
-
-    open_app(browser_page, setup_app, "/setup?uninstall=late")
-    browser_page.get_by_role("dialog").get_by_role("button", name="Uninstall in Terminal").click()
-    expect(browser_page.locator("main [data-slot=alert][role=status]")).to_have_text(
-        "Opened Terminal to uninstall late."
-    )
-    expect(browser_page).to_have_url(f"{setup_app.url()}/setup")
-    expect(browser_page.get_by_role("dialog")).to_have_count(0)
 
 
 def test_an_action_the_dashboard_does_not_answer_says_so(app_server: UIServer, browser_page: Page) -> None:

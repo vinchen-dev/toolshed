@@ -136,9 +136,9 @@ export function Tools({ data }: { data: ToolsData }) {
       </PageHeading>
       {data.switched_off.length > 0 && (
         <p className="mb-5 text-muted-foreground">
-          Switched off on this machine: {data.switched_off.join(", ")}. Switch them on from the{" "}
-          <Link to="/setup" className="text-foreground underline underline-offset-2">
-            Setup tab
+          Switched off on this machine: {data.switched_off.join(", ")}. Switch them on in{" "}
+          <Link to="/settings/features" className="text-foreground underline underline-offset-2">
+            Settings › Features
           </Link>
           .
         </p>

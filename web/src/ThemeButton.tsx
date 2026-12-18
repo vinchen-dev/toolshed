@@ -1,36 +1,17 @@
 import { Contrast } from "lucide-react";
-import { useState } from "react";
 import { Button } from "@/components/ui/button";
-
-type Look = "light" | "dark";
-type Theme = "system" | Look;
-
-/** The look the Mac asks for, which the page shows while it follows the Mac. */
-function macLook(): Look {
-  return matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
+import { type Look, macLook, setTheme, type Theme, useTheme } from "./theme";
 
 /**
  * Each press shows the other look, and landing on the Mac's own look follows the Mac again, so no press is wasted.
- * The choice is remembered the way the entry's boot script reads it.
+ * It shares the theme with Settings › Appearance, so each shows what the other set.
  */
 export function ThemeButton() {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const set = document.documentElement.dataset.theme;
-    return set === "light" || set === "dark" ? set : "system";
-  });
+  const theme = useTheme();
   const next = () => {
     const shown = theme === "system" ? macLook() : theme;
     const wanted: Look = shown === "dark" ? "light" : "dark";
     const chosen: Theme = wanted === macLook() ? "system" : wanted;
-    if (chosen === "system") delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = chosen;
-    try {
-      if (chosen === "system") localStorage.removeItem("shed-theme");
-      else localStorage.setItem("shed-theme", chosen);
-    } catch {
-      // A browser without storage keeps the choice for this page only.
-    }
     setTheme(chosen);
   };
   return (

@@ -14,7 +14,7 @@ at, item, plant, MINUTE, HOUR, DAY = fakes.at, fakes.item, fakes.plant, fakes.MI
 OPS_LINK, CHAT_LINK = fakes.OPS_LINK, fakes.CHAT_LINK
 BODY = (
     "Oldest first. Resolve one with a Done reaction on the personal bot's message about it, or on the "
-    "Tracked tab of the dashboard's Lark messages page."
+    "dashboard's Lark messages page."
 )
 MONDAY_9 = at("09:00")
 
@@ -116,8 +116,7 @@ def test_fifty_rows_at_most_and_a_line_for_the_rest_with_the_dashboard_page(worl
     [(_, title, text)] = world.bot.sent()
     assert title == "52 ongoing on your tracked list"
     assert text.splitlines()[-1] == (
-        "and 2 more on the Tracked tab of the dashboard's Lark messages page: "
-        "http://127.0.0.1:8765/page/lark-track"
+        "and 2 more on the dashboard's Lark messages page: http://127.0.0.1:8765/page/lark-track"
     )
 
 

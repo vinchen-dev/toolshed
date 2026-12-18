@@ -1,5 +1,5 @@
-"""lark-track's dashboard page through its page() and submit(): the tracked list, the daily list's settings
-and how to track a message from Lark."""
+"""lark-track's dashboard page, Lark messages, through its page() and submit(): the tracked list and how to
+track a message from Lark."""
 
 from __future__ import annotations
 
@@ -130,17 +130,20 @@ def test_the_page_lists_ongoing_oldest_first_and_resolved_newest_first_with_a_bu
     assert '<input type="hidden" name="key" value="om_f">' in shown
 
 
-def test_the_tracker_is_the_first_tab_of_lark_messages_and_counts_what_is_ongoing(view: Any) -> None:
-    found = {tool: tool_page(tool, TOOLS_DIR) for tool in ("lark-send", "lark-track")}
-    pages = {tool: one for tool, one in found.items() if one is not None}
-    assert tab_groups(pages) == {"lark-send": ["lark-track", "lark-send"]}
-    assert [pages["lark-track"].label, pages["lark-send"].label] == ["Tracked", "Send list"]
-    assert pages["lark-send"].title == "Lark messages"
-    assert pages["lark-send"].subtitle == "what the personal bot posts, and what you are tracking"
-    assert page.badge() == ""
+def test_lark_messages_is_the_trackers_own_page_with_its_h1_and_where_its_settings_are(view: Any) -> None:
+    found = tool_page("lark-track", TOOLS_DIR)
+    assert found is not None and found.title == "Lark messages" and page.ICON == "message-square"
+    assert (found.tab_of, found.badge, tab_groups({"lark-track": found})) == ("", None, {})
     tracked()
-    assert page.badge() == "2"
-    assert "<h1" not in page.page({})  # the dashboard writes the h1 of a page with tabs
+    shown = page.page({})
+    assert shown.startswith(
+        "<h1>Lark messages <small>what you are tracking, until you resolve it</small></h1>"
+    )
+    pointer = (
+        '<p class="muted">Settings for this page are in <a href="/settings/lark">Settings › Lark</a>.</p>'
+    )
+    assert pointer in shown
+    assert 'name="list_hours"' not in shown and "Daily list in Lark" not in shown
 
 
 def test_the_head_counts_by_kind_and_shows_the_last_run_the_next_list_and_the_sign_in(view: Any) -> None:
@@ -197,35 +200,10 @@ def test_an_unknown_item_or_request_is_refused_and_nothing_is_written(view: Any)
     assert records.path().read_bytes() == before
 
 
-def test_the_list_hours_and_days_are_saved_and_shown(view: Any) -> None:
-    assert (
-        page.submit({"action": "list", "list_hours": "9, 17", "list_days": "weekdays"}) == "Nothing changed"
+def test_the_daily_list_is_not_saved_from_this_page(view: Any) -> None:
+    assert refused({"action": "list", "list_hours": "8", "list_days": "every day"}) == (
+        "Unknown request; nothing was changed"
     )
-    assert settings_file(view) == {}
-    said = page.submit({"action": "list", "list_hours": "17,8, 12", "list_days": "every day"})
-    assert said == "Saved: the list at 08:00, 12:00 and 17:00 on every day"
-    assert settings_file(view) == {"list_hours": [8, 12, 17], "list_days": "every day"}
-    assert page.submit({"action": "list", "list_hours": " 9 ", "list_days": "weekdays"}) == (
-        "Saved: the list at 09:00 on weekdays"
-    )
-    assert 'name="list_hours" value="9"' in page.page({})
-
-
-@pytest.mark.parametrize("hours", ["24", "x", "", "1,2,3,4,5", "9,,17", "-1", "9.5"])
-def test_list_hours_outside_one_to_four_whole_hours_are_refused_and_nothing_is_written(
-    view: Any, hours: str
-) -> None:
-    assert refused({"action": "list", "list_hours": hours, "list_days": "weekdays"}) == (
-        "List hours are one to four whole hours from 0 to 23, separated by commas; nothing was changed"
-    )
-    assert settings_file(view) == {}
-
-
-def test_unknown_list_days_are_refused_and_nothing_is_written(view: Any) -> None:
-    assert refused({"action": "list", "list_hours": "9", "list_days": "sometimes"}) == (
-        "List days must be weekdays or every day; nothing was changed"
-    )
-    assert refused({"action": "list", "list_days": "weekdays"}) == "Unknown request; nothing was changed"
     assert settings_file(view) == {}
 
 

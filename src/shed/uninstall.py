@@ -142,7 +142,8 @@ def _inventory(feature: Feature, machine: Machine) -> tuple[list[Piece], dict[Pi
 def installed(feature: Feature, machine: Machine) -> list[Piece]:
     """Each piece the shed set up for the feature on this machine; empty when nothing is installed.
 
-    An unreadable file adds nothing here: the Setup tab reports it in its own row, uninstall as a failure."""
+    An unreadable file adds nothing here: the Features tab reports it in its own row, uninstall as a
+    failure."""
     return _inventory(feature, machine)[0]
 
 

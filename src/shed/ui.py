@@ -316,7 +316,7 @@ class UIServer(ThreadingHTTPServer):
         self.cron_file = cron_file
         self.tools_dir = tools_dir
         self.state_dir = state_dir
-        self.home = home  # the Setup tab's home folder; None is the real one, read per request
+        self.home = home  # the setup checks' home folder; None is the real one, read per request
         self.store = RunStore(state_dir / "runs")
         self.tunnels = tunnels or TunnelManager(state_dir / "tunnels.json")
         self.tunnels.resume()  # the tunnels that were on: still running, or started again after a reboot
@@ -492,6 +492,7 @@ _EVENT = re.compile(r"^/events/([a-z0-9][a-z0-9-]*)$")
 _TUNNEL_ACTION = re.compile(r"^/tunnels/([0-9a-f]+)/(start|stop|restart|remove)$")
 _VIEW = re.compile(r"^/view/([^/]+)$")
 _PAGE = re.compile(r"^/page/([a-z0-9][a-z0-9-]*)$")
+_SETTINGS = re.compile(r"^/settings(?:/([a-z0-9][a-z0-9-]*))?$")
 _API_LATEST = re.compile(r"^/api/jobs/([^/]+)/latest$")
 _API_RUNS = re.compile(r"^/api/jobs/([^/]+)/runs$")
 _API_RUN = re.compile(r"^/api/jobs/([^/]+)/runs/([^/]+)$")
@@ -500,7 +501,7 @@ _FIXED_PAGES = ("/", "/tools", "/tunnels", "/setup")
 
 def page_address(path: str) -> bool:
     """Whether `path` names one of the dashboard's pages; the app answers any other address with Not found."""
-    return path in _FIXED_PAGES or any(p.match(path) for p in (_JOB, _RUN, _VIEW, _PAGE))
+    return path in _FIXED_PAGES or any(p.match(path) for p in (_JOB, _RUN, _VIEW, _PAGE, _SETTINGS))
 
 
 class Handler(BaseHTTPRequestHandler):

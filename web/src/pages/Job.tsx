@@ -171,6 +171,13 @@ export function Job({ data }: { data: JobData }) {
           <code className="rounded bg-muted px-1 font-mono text-foreground text-xs">{data.cron_file}</code> to
           change these; the scheduler reads it on every tick.
         </p>
+        <p className="mt-2 text-muted-foreground">
+          Every job's schedule is in{" "}
+          <Link to="/settings/jobs" className="text-foreground underline underline-offset-2">
+            Settings › Jobs
+          </Link>
+          .
+        </p>
       </SectionCard>
     </>
   );

@@ -98,7 +98,7 @@ def test_with_nothing_on_the_send_list_nothing_is_sent(
         configure(tmp_path, text)
     assert refused(text="hello") == (
         "Nothing is configured to send to, so Lark is read-only. "
-        'Allow a chat on the dashboard\'s "Lark messages" page'
+        'Allow a chat on the dashboard\'s "Settings › Lark" tab'
     )
     assert (bot.built, bot.posts) == ([], [])
 
@@ -116,7 +116,7 @@ def test_without_a_default_the_destination_must_be_named(bot: FakeBot, tmp_path:
     configure(tmp_path, TWO_CHATS.replace('default = "Owner and bot"\n', ""))
     assert refused(text="hello") == (
         "No default send chat is set. Pass --to with one of: Owner and bot, Team Alpha, "
-        'or pick a default on the dashboard\'s "Lark messages" page'
+        'or pick a default on the dashboard\'s "Settings › Lark" tab'
     )
     assert bot.posts == []
 
@@ -151,6 +151,7 @@ def test_a_long_text_is_cut_and_says_how_much(bot: FakeBot, tmp_path: Path) -> N
 def test_the_registry_loads_the_tool_with_a_description_on_every_input() -> None:
     assert TOOL.name == "lark-send"
     assert all(field.description for field in TOOL.input.model_fields.values())
+    assert "the send list the owner keeps on the dashboard's Settings › Lark tab" in TOOL.description
 
 
 SEND = "/im/v1/messages?receive_id_type=chat_id"

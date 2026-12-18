@@ -52,7 +52,7 @@ export function HealthBox({ health }: { health: Health }) {
   );
 }
 
-/** The Setup tab's box: what is missing or needs attention, then how many checks pass. */
+/** The Settings page's box: what is missing or needs attention, then how many checks pass. */
 export function SetupBox({ strip }: { strip: SetupStripData }) {
   return (
     <StatusBox state={strip.state} headline={strip.headline}>

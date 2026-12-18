@@ -36,7 +36,7 @@ PARENT_PAGE = (
 
 @pytest.fixture
 def server(tmp_path: Path, feature_tree: Tree) -> Iterator[UIServer]:
-    """A dashboard with one job (echo, running echo-x) and its Setup tab looking at a fake home."""
+    """A dashboard with one job (echo, running echo-x) and its Settings page looking at a fake home."""
     tools = feature_tree(tmp_path / "tools", "kit", "echo-x", "zeta-x").parent
     cron = tmp_path / "cron.toml"
     cron.write_text('[jobs.echo]\ntool = "echo-x"\nevery = "1h"\nargs = { text = "hi", upper = true }\n')
@@ -64,7 +64,7 @@ SIMPLE_PAGE = (
 
 @pytest.fixture
 def frozen(monkeypatch: pytest.MonkeyPatch) -> None:
-    """One clock for the server-built pages and the API, and a Setup tab with no machine checks to run."""
+    """One clock for the server-built pages and the API, and a Settings page with no machine checks to run."""
     from shed import setup_report
 
     monkeypatch.setattr("shed.cron.local_now", lambda: NOW)
@@ -131,7 +131,7 @@ def test_every_page_has_its_server_built_body_as_an_embedded_answer(
         assert answer["refresh_s"] == 30, address
 
 
-def test_the_setup_answer_carries_its_own_strip_and_a_tab_page_its_head_and_nav_link(
+def test_the_settings_answer_carries_its_own_strip_and_a_tab_page_its_head_and_nav_link(
     server: UIServer, tmp_path: Path, frozen: None
 ) -> None:
     kit = tmp_path / "tools" / "kit"
@@ -139,7 +139,7 @@ def test_the_setup_answer_carries_its_own_strip_and_a_tab_page_its_head_and_nav_
     (kit / "zeta-x" / "page.py").write_text(PARENT_PAGE)
     base = server.url()
 
-    setup = fetch(f"{base}/api/ui/setup")[1]
+    setup = fetch(f"{base}/api/ui/settings/machine")[1]
     tab = fetch(f"{base}/api/ui/page/echo-x")[1]
 
     assert setup["strip"]["headline"] == "Everything is set up" and setup["strip"]["state"] == "ok"
@@ -200,8 +200,8 @@ def test_a_page_that_fails_to_build_answers_500_with_its_error(server: UIServer,
 FORWARDED = ("Forwarded", "X-Forwarded-For", "X-Real-Ip", "Cf-Connecting-Ip", "Cf-Ray", "Cdn-Loop")
 
 
-@pytest.mark.parametrize("address", ["/setup", "/page/echo-x"])
-def test_the_setup_tab_and_tool_pages_answer_this_machine_only(
+@pytest.mark.parametrize("address", ["/settings/machine", "/page/echo-x"])
+def test_settings_and_tool_pages_answer_this_machine_only(
     server: UIServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, address: str
 ) -> None:
     from shed import setup_report
@@ -213,7 +213,9 @@ def test_the_setup_tab_and_tool_pages_answer_this_machine_only(
     )
     port = server.server_address[1]
     what = (
-        "This page shows how this machine is set up" if address == "/setup" else "This page changes settings"
+        "This page shows how this machine is set up"
+        if address.startswith("/settings")
+        else "This page changes settings"
     )
     refused = {
         "error": f"{what}, so it only answers this machine. Open it at http://localhost:{port}{address}.",
@@ -341,14 +343,19 @@ ACTIONS = (
     ("/tunnels", {"target": "http://localhost:8000"}, "/tunnels", "This form controls tunnels"),
     ("/tunnels/install", {}, "/tunnels", "This form controls tunnels"),
     ("/tunnels/0a1b2c3d/start", {}, "/tunnels", "This form controls tunnels"),
-    ("/setup/run", {}, "/setup", "This button sets up this machine"),
+    ("/setup/run", {}, "/settings/machine", "This button sets up this machine"),
     (
         "/setup/feature",
         {"name": "kit", "state": "off"},
-        "/setup",
+        "/settings/features",
         "This switch changes what this machine runs",
     ),
-    ("/setup/uninstall", {"name": "kit", "remove": "skills"}, "/setup", "This button uninstalls a feature"),
+    (
+        "/setup/uninstall",
+        {"name": "kit", "remove": "skills"},
+        "/settings/features",
+        "This button uninstalls a feature",
+    ),
     ("/page/echo-x", {"value": "x"}, "/page/echo-x", "This page changes settings"),
 )
 
@@ -455,7 +462,7 @@ def test_the_setup_actions_answer_their_notice_location_or_error(
     monkeypatch.setattr("shed.uninstall.installed", lambda feature, machine: ["a skill"])
     assert send(server, "/setup/feature", {"name": "kit", "state": "off"}) == (
         200,
-        {"location": "/setup?uninstall=kit"},
+        {"location": "/settings/features?uninstall=kit"},
     )
     monkeypatch.setattr("shed.uninstall.installed", lambda feature, machine: [])
     assert send(server, "/setup/feature", {"name": "kit", "state": "on"}) == (200, {})
@@ -711,15 +718,15 @@ def test_the_setup_tab_is_its_sections_feature_switches_strip_and_uninstall_pop_
         setup_report, "setup_sections", lambda machine: [SetupSection("Shed", "a `note`", ("detail",), rows)]
     )
 
-    status, answer, _ = fetch(f"{server.url()}/api/ui/setup?uninstall=late")
+    status, answer, _ = fetch(f"{server.url()}/api/ui/settings/features?uninstall=late")
 
-    assert status == 200 and answer["kind"] == "data" and answer["title"] == "setup"
+    assert status == 200 and answer["kind"] == "data" and answer["title"] == "settings"
     assert answer["strip"]["state"] == "fail" and answer["strip"]["headline"] == "1 thing is missing"
     assert answer["strip"]["stats"][0] == "4 of 5 checks pass" and answer["strip"]["stats"][1].startswith(
         "checked "
     )
     page = answer["data"]
-    (section,) = page["sections"]
+    (section,) = fetch(f"{server.url()}/api/ui/settings/machine")[1]["data"]["sections"]
     assert section["title"] == "Shed" and section["note"] == "a `note`" and section["columns"] == ["detail"]
     assert section["rows"] == [
         {
@@ -745,7 +752,7 @@ def test_the_setup_tab_is_its_sections_feature_switches_strip_and_uninstall_pop_
             "checked": True,
         }
     ]
-    assert fetch(f"{server.url()}/api/ui/setup")[1]["data"]["popup"] is None
+    assert fetch(f"{server.url()}/api/ui/settings/features")[1]["data"]["popup"] is None
 
 
 def test_an_action_whose_jobs_cannot_be_read_answers_its_error_as_json(server: UIServer) -> None:

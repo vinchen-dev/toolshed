@@ -1,9 +1,6 @@
-"""The dashboard's Lark messages page, whose own tab is the send list: the chats the personal bot posts to.
-
-It offers only the chats the personal bot is already in, so a chat is allowed by picking it and never by
-typing an id. Lark is asked for those chats when Refresh is pressed, never by the page itself. The
-dashboard serves a tool's page to the machine it runs on and to nothing else. It writes the page's h1 from
-TITLE and SUBTITLE, and its tabs: the Lark tools whose pages set TAB_OF to this tool, then this one's.
+"""The send list, a card on the Lark tab of the dashboard's Settings: the chats the personal bot posts to,
+picked from those it is already in and never typed as an id. Lark is asked for those chats only when Refresh
+is pressed, and the dashboard serves the card to this machine only.
 """
 
 from __future__ import annotations
@@ -19,11 +16,8 @@ from shed.ui import esc, pill
 from . import settings
 from .tool import client_module, login_module
 
-TITLE = "Lark messages"
-ICON = "message-square"
-TAB = "Send list"
-SUBTITLE = "what the personal bot posts, and what you are tracking"
-ROUTE = "/page/lark-send"
+TITLE = "Send list"
+ROUTE = "/settings/lark/lark-send"
 LIST_PAGES = 5
 PAGE_SIZE = 100
 TIMEOUT_S = 10.0
@@ -41,7 +35,7 @@ _fetched: list[tuple[float, Chats, bool]] = []
 
 
 def now() -> float:
-    """The wall clock, as a seam for tests: the page says when Lark was last asked."""
+    """The wall clock, as a seam for tests: the section says when Lark was last asked."""
     return time.time()
 
 
@@ -76,7 +70,7 @@ def _list(client: Any) -> tuple[Chats, bool]:
 
 
 def ask_lark() -> tuple[Chats, bool]:
-    """Ask Lark which chats the personal bot is in, and keep the answer for the page to show."""
+    """Ask Lark which chats the personal bot is in, and keep the answer for the section to show."""
     import httpx
 
     try:
@@ -144,14 +138,13 @@ def _bot_table(chats: Chats, send: settings.SendList, more: bool) -> str:
     return _table(("chat", "chat id", "sending"), rows) + note
 
 
-def page(query: Mapping[str, str]) -> str:
+def section(query: Mapping[str, str]) -> str:
     """The send list, then the chats Lark last reported the personal bot in, with a button to allow each."""
     send = settings.send_list(settings.load())
     parts = [
         f'<p class="summary">{esc(INTRO)}</p>',
-        "<h2>Send list</h2>",
         _send_table(send),
-        "<h2>Chats the personal bot is in</h2>",
+        "<h3>Chats the personal bot is in</h3>",
     ]
     if _fetched:
         asked, chats, more = _fetched[0]

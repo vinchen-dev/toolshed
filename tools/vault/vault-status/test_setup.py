@@ -1,4 +1,4 @@
-"""The vault's sections on the dashboard's Setup page, against a temp vault and home."""
+"""The vault's sections on the This machine tab of the dashboard's Settings, against a temp vault and home."""
 
 from __future__ import annotations
 
@@ -185,7 +185,7 @@ def test_scan_progress_comes_from_the_scan_document_without_listing_the_repos_fi
     assert row(sections(), "Vault projects", "demo").cells["codebase scan"] == "no scan document"
 
     def refuse(*args: object, **kwargs: object) -> None:
-        raise AssertionError("the Setup page must not take an inventory")
+        raise AssertionError("the This machine tab must not take an inventory")
 
     monkeypatch.setattr(inventory, "list_files", refuse)
     (vault.project / "scan.md").write_text(SCAN, encoding="utf-8")

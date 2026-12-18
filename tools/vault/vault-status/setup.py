@@ -1,4 +1,5 @@
-"""The vault's sections on the dashboard's Setup page: the machine's vault pieces, and the projects set up.
+"""The vault's sections on the This machine tab of the dashboard's Settings: the machine's vault pieces,
+and the projects set up.
 
 Read-only: the pieces come from `vault-setup`'s dry run, and scan progress is read from each project's scan
 document without listing the repo's files, so the page stays quick to refresh.

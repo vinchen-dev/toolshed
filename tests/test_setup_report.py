@@ -1,4 +1,4 @@
-"""The Setup page's report, built against a fake machine in a temp folder, and the /setup route."""
+"""The setup report, built against a fake machine in a temp folder, and the This machine tab of Settings."""
 
 from __future__ import annotations
 
@@ -499,14 +499,14 @@ def test_a_machine_without_the_global_shed_shows_it_missing(
     assert (found.state, found.label, found.fix) == ("missing", "missing", "uv run shed update")
 
 
-# --- GET /setup on a test dashboard ------------------------------------------------------------------
+# --- GET /settings/machine on a test dashboard -----------------------------------------------------------
 
 FORWARDED = ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip", "Cf-Connecting-Ip", "Cf-Ray")
 
 
 @pytest.fixture
 def dashboard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[UIServer]:
-    """A dashboard whose Setup tab looks at a fake home and an empty PATH folder."""
+    """A dashboard whose This machine tab looks at a fake home and an empty PATH folder."""
     (tmp_path / "tools").mkdir()
     (tmp_path / "bin").mkdir()
     git = shutil.which("git")
@@ -545,13 +545,13 @@ def fetch(url: str, *, method: str = "GET", **headers: str) -> tuple[int, dict[s
 
 
 def setup_rows(dashboard: UIServer) -> dict[str, dict[str, Any]]:
-    """Every row of every section on the Setup tab, by name."""
-    sections = fetch(f"{dashboard.url()}/setup")[1]["data"]["sections"]
+    """Every row of every section on the This machine tab, by name."""
+    sections = fetch(f"{dashboard.url()}/settings/machine")[1]["data"]["sections"]
     return {row["name"]: row for section in sections for row in section["rows"]}
 
 
 def given(monkeypatch: pytest.MonkeyPatch, *sections: SetupSection) -> None:
-    """Make the Setup tab show these sections, to check how the page renders them."""
+    """Make the This machine tab show these sections, to check how the page renders them."""
     monkeypatch.setattr(setup_report, "setup_sections", lambda machine: list(sections))
 
 
@@ -562,12 +562,12 @@ def piece(name: str, state: SetupState, label: str, detail: str = "x", fix: str 
 def test_the_setup_tab_shows_each_section_with_pills_and_copyable_fixes_and_cannot_be_framed(
     dashboard: UIServer,
 ) -> None:
-    status, answer, _ = fetch(f"{dashboard.url()}/setup")
+    status, answer, _ = fetch(f"{dashboard.url()}/settings/machine")
     assert status == 200 and answer["data"]["sections"][0]["title"] == "Shed"
     rows = setup_rows(dashboard)
     assert rows["Global shed"]["state"] == "missing"
     assert "shed update" in {row["fix"] for row in rows.values()}
-    with urllib.request.urlopen(f"{dashboard.url()}/setup", timeout=5) as resp:
+    with urllib.request.urlopen(f"{dashboard.url()}/settings/machine", timeout=5) as resp:
         assert resp.headers["X-Frame-Options"] == "DENY"
 
 
@@ -594,23 +594,23 @@ def test_the_strip_says_what_is_missing_or_needs_attention_before_how_many_check
         SetupSection("Shed", "note", ("detail",), rows[:1]),
         SetupSection("Vault", "note", ("detail",), rows[1:]),
     )
-    shown = fetch(f"{dashboard.url()}/setup")[1]["strip"]
+    shown = fetch(f"{dashboard.url()}/settings/machine")[1]["strip"]
     assert (shown["state"], shown["headline"], shown["stats"][:-1]) == strip
     assert shown["stats"][-1].startswith("checked ")
 
 
 @pytest.mark.parametrize("header", FORWARDED)
 def test_the_setup_tab_through_a_tunnel_or_proxy_is_refused(dashboard: UIServer, header: str) -> None:
-    status, answer, _ = fetch(f"{dashboard.url()}/setup", **{header: "203.0.113.9"})
+    status, answer, _ = fetch(f"{dashboard.url()}/settings/machine", **{header: "203.0.113.9"})
     port = dashboard.server_address[1]
     assert status == 403
-    why = f"This page shows how this machine is set up, so it only answers this machine. Open it at http://localhost:{port}/setup."
+    why = f"This page shows how this machine is set up, so it only answers this machine. Open it at http://localhost:{port}/settings/machine."
     assert answer["error"] == why
 
 
 def test_the_setup_tab_addressed_to_another_host_is_refused_and_takes_no_post(dashboard: UIServer) -> None:
-    assert fetch(f"{dashboard.url()}/setup", Host="attacker.example")[0] == 403
-    assert fetch(f"{dashboard.url()}/setup", method="POST")[0] == 404
+    assert fetch(f"{dashboard.url()}/settings/machine", Host="attacker.example")[0] == 403
+    assert fetch(f"{dashboard.url()}/settings/machine", method="POST")[0] == 404
 
 
 def test_text_a_tool_returns_reaches_the_page_as_it_was_written(
@@ -621,7 +621,7 @@ def test_text_a_tool_returns_reaches_the_page_as_it_was_written(
         "<b>name</b>", "missing", "<i>label</i>", "<script>alert(1)</script> run `shed update`", "a && b"
     )
     given(monkeypatch, SetupSection("Tool <x>", "the `note`", ("detail",), [hostile]))
-    section = fetch(f"{dashboard.url()}/setup")[1]["data"]["sections"][0]
+    section = fetch(f"{dashboard.url()}/settings/machine")[1]["data"]["sections"][0]
     assert (section["title"], section["note"]) == ("Tool <x>", "the `note`")
     assert section["rows"][0] == {
         "name": "<b>name</b>",
@@ -636,7 +636,7 @@ def test_a_section_without_rows_shows_its_empty_text(
     dashboard: UIServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     given(monkeypatch, SetupSection("Vault projects", "note", ("notes",), [], empty="No projects yet."))
-    (section,) = fetch(f"{dashboard.url()}/setup")[1]["data"]["sections"]
+    (section,) = fetch(f"{dashboard.url()}/settings/machine")[1]["data"]["sections"]
     assert section["rows"] == [] and section["empty"] == "No projects yet."
 
 
@@ -698,7 +698,9 @@ def test_the_setup_tab_renders_a_section_a_tools_setup_py_adds(
     dashboard: UIServer, tool_with_setup: WithSetup
 ) -> None:
     tool_with_setup(dashboard.tools_dir, "kit/kit-x", SECTION_SETUP.format(title="Kit"))
-    kit = next(s for s in fetch(f"{dashboard.url()}/setup")[1]["data"]["sections"] if s["title"] == "Kit")
+    kit = next(
+        s for s in fetch(f"{dashboard.url()}/settings/machine")[1]["data"]["sections"] if s["title"] == "Kit"
+    )
     assert kit["note"] == "a note"
     assert kit["rows"] == [
         {"name": "Piece", "state": "ok", "label": "set up", "cells": {"detail": "x"}, "fix": ""}

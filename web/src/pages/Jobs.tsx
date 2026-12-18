@@ -63,17 +63,22 @@ export function RunNow({ job, run }: { job: string; run: (address: string) => Pr
   );
 }
 
-/** When the job runs next: a countdown, or why it will not run. */
-function Next({ job }: { job: JobCard }) {
-  if (job.off_feature) {
+/** Why a job will not run: its feature is switched off, or else it is disabled. */
+export function Stopped({ offFeature }: { offFeature: string | null }) {
+  if (offFeature) {
     return (
       <span className="whitespace-normal text-muted-foreground">
-        off: feature {job.off_feature} is off ·{" "}
-        <code className="rounded bg-muted px-1 font-mono text-xs">shed features on {job.off_feature}</code>
+        off: feature {offFeature} is off ·{" "}
+        <code className="rounded bg-muted px-1 font-mono text-xs">shed features on {offFeature}</code>
       </span>
     );
   }
-  if (!job.enabled) return <span className="text-muted-foreground">disabled</span>;
+  return <span className="text-muted-foreground">disabled</span>;
+}
+
+/** When the job runs next: a countdown, or why it will not run. */
+function Next({ job }: { job: JobCard }) {
+  if (job.off_feature || !job.enabled) return <Stopped offFeature={job.off_feature} />;
   return <Countdown due={job.next_due} />;
 }
 

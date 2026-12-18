@@ -29,10 +29,9 @@ LINK_ONLY = (
 AGAIN = "To try again, make the request again: forward the message here and mention me."
 TRACKING = (
     "It stays on your tracked list until you resolve it. Give this message a Done reaction (✅) when it is "
-    "resolved, or press Resolve on the Tracked tab of the dashboard's "
-    "Lark messages page."
+    "resolved, or press Resolve on the dashboard's Lark messages page."
 )
-ALREADY = "It is {state} on the Tracked tab of the dashboard's Lark messages page; nothing new was added."
+ALREADY = "It is {state} on the dashboard's Lark messages page; nothing new was added."
 NOTHING_TO_TRACK = (
     "Mention me with track and a message link, reply to a message with it, or forward the messages here "
     "first and then send it."

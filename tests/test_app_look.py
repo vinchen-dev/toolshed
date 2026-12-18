@@ -138,7 +138,7 @@ def test_the_sidebar_groups_every_page_and_leaves_out_a_group_with_no_links(
     go(browser_page, app_server, "/")
     nav = sidebar(browser_page)
     overview = nav.get_by_role("group", name="Overview")
-    expect(overview.get_by_role("link")).to_have_text(["Jobs", "Tools", "Tunnels", "Setup"])
+    expect(overview.get_by_role("link")).to_have_text(["Jobs", "Tools", "Tunnels"])
     expect(overview.locator("[data-sidebar=menu-badge]")).to_have_text("1")  # the job count beside Jobs
     expect(nav.get_by_role("group", name="Views")).to_have_count(0)
     expect(nav.get_by_role("group", name="Pages")).to_have_count(0)
@@ -159,7 +159,7 @@ def test_each_sidebar_link_shows_its_declared_icon_or_its_groups_default(
     with_tools(app_server)
     go(browser_page, app_server, "/")
     links = sidebar(browser_page).get_by_role("link")
-    expect(links).to_have_count(7)
+    expect(links).to_have_count(6)
 
     shown = {link.inner_text(): link.locator("svg").get_attribute("data-icon") for link in links.all()}
 
@@ -167,7 +167,6 @@ def test_each_sidebar_link_shows_its_declared_icon_or_its_groups_default(
         "Jobs": "clock",
         "Tools": "wrench",
         "Tunnels": "arrow-right-left",
-        "Setup": "settings-2",
         "Echo view": "bot",  # declared and bundled
         "Zeta view": "layout-dashboard",  # none declared
         "Zeta hub": "file-text",  # declared, but not one the app bundles
@@ -265,13 +264,13 @@ def test_the_status_box_shows_the_health_headline_and_its_state(
         expect(box).to_contain_text("last run")
 
 
-def test_the_setup_tab_s_status_box_shows_the_setup_headline(
+def test_the_settings_status_box_shows_the_setup_headline(
     app_server: UIServer, browser_page: Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from shed import setup_report
 
     monkeypatch.setattr(setup_report, "setup_sections", lambda machine: [])
-    go(browser_page, app_server, "/setup")
+    go(browser_page, app_server, "/settings/machine")
     box = browser_page.locator("#status-box")
 
     expect(box.get_by_role("status")).to_have_text("Everything is set up")
@@ -279,7 +278,7 @@ def test_the_setup_tab_s_status_box_shows_the_setup_headline(
     expect(box).to_contain_text(re.compile(r"\d+ of \d+ checks pass"))
 
 
-def test_the_setup_tab_s_status_box_warns_when_a_row_only_needs_attention(
+def test_the_settings_status_box_warns_when_a_row_only_needs_attention(
     app_server: UIServer, browser_page: Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from shed import SetupRow, SetupSection, setup_report
@@ -288,7 +287,7 @@ def test_the_setup_tab_s_status_box_warns_when_a_row_only_needs_attention(
         "Tool", "note", ("detail",), [SetupRow("piece", "attention", "stale", {}, "shed update")]
     )
     monkeypatch.setattr(setup_report, "setup_sections", lambda machine: [section])
-    go(browser_page, app_server, "/setup")
+    go(browser_page, app_server, "/settings/machine")
     box = browser_page.locator("#status-box")
 
     expect(box.get_by_role("status")).to_have_text("1 thing needs attention")
@@ -356,13 +355,13 @@ def test_tab_reaches_the_sidebar_links_and_the_theme_button_each_with_a_visible_
         if found := browser_page.evaluate(FOCUSED):
             reached[found[0]] = found[1]
 
-    for name in ("Jobs", "Tools", "Tunnels", "Setup", "Switch theme"):
+    for name in ("Jobs", "Tools", "Tunnels", "Settings", "Switch theme"):
         assert reached.get(name), f"{name}: {reached}"
 
 
 @pytest.fixture
 def uninstall_offer(app_server: UIServer, features_list: Path, feature_tree: Callable[..., Path]) -> UIServer:
-    """late is off and still registered in Claude Code, so /setup?uninstall=late offers to remove it."""
+    """late is off and still registered in Claude Code, so the Features tab offers to remove it."""
     feature_tree(app_server.tools_dir, "late", "late-x", starter=False)
     features_list.write_text('on = ["kit"]\n')
     assert app_server.home is not None
@@ -383,7 +382,7 @@ def test_tab_reaches_run_now_and_the_dialogs_controls_each_with_a_visible_focus_
             reached[found[0]] = found[1]
     assert reached.get("Run now"), reached
 
-    go(browser_page, uninstall_offer, "/setup?uninstall=late")
+    go(browser_page, uninstall_offer, "/settings/features?uninstall=late")
     expect(browser_page.get_by_role("dialog")).to_be_visible()
     inside: dict[str, bool] = {}
     for _ in range(6):
@@ -477,7 +476,7 @@ def test_text_badges_and_focus_rings_have_enough_contrast_in_both_themes(
         if (found := browser_page.evaluate(FOCUSED)) and found[0] in ("Jobs", "Switch theme", "Run now"):
             rings[found[0]] = browser_page.evaluate(f"({CONTRAST})(document.activeElement, 'indicator')")
 
-    go(browser_page, app_server, "/setup")
+    go(browser_page, app_server, "/settings/machine")
     legend = browser_page.get_by_role("list", name="Legend")
     for kind in ("ok", "warn"):
         ratios[f"{kind} badge"] = legend.locator(f"[data-kind={kind}]").evaluate(CONTRAST, "text")

@@ -40,7 +40,7 @@ interface PageHead {
   head?: string;
   /** The tool whose nav link this page marks. */
   current?: string;
-  /** The Setup tab's own strip, shown instead of the jobs' one. */
+  /** The Settings page's setup strip, shown in the status box instead of the jobs' one. */
   strip?: SetupStripData;
 }
 

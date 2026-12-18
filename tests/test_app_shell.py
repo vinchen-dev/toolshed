@@ -101,7 +101,7 @@ def test_the_sidebar_trail_view_links_and_history_change_the_page_without_loadin
     open_app(page, app_server, "/")
     nav = sidebar(page)
     expect(nav.get_by_role("link", name="Jobs")).to_have_attribute("aria-current", "page")
-    assert nav.get_by_role("link").all_inner_texts()[:4] == ["Jobs", "Tools", "Tunnels", "Setup"]
+    assert nav.get_by_role("link").all_inner_texts()[:3] == ["Jobs", "Tools", "Tunnels"]
 
     nav.get_by_role("link", name="Tools").click()
     expect(page).to_have_url(f"{app_server.url()}/tools")
@@ -156,7 +156,7 @@ def test_a_deep_link_or_a_reload_opens_that_page_with_its_title(
     expect(browser_page).to_have_title(title)
 
 
-def test_a_deep_link_or_a_reload_opens_the_setup_view_tab_and_run_pages_with_their_titles(
+def test_a_deep_link_or_a_reload_opens_the_settings_view_tab_and_run_pages_with_their_titles(
     app_server: UIServer, browser_page: Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from shed import setup_report
@@ -167,7 +167,7 @@ def test_a_deep_link_or_a_reload_opens_the_setup_view_tab_and_run_pages_with_the
     record_run(app_server)
     stem = app_server.store.entries("echo")[0][0]
     for address, title, shown in (
-        ("/setup", "setup - tool-shed", "main h2:has-text('Features')"),
+        ("/settings/features", "settings - tool-shed", "main h2:has-text('Features')"),
         ("/view/echo", "Echo view - tool-shed", ".window"),
         ("/page/echo-x", "Zeta hub - tool-shed", ".saved"),
         (f"/jobs/echo/runs/{stem}", f"echo {stem} - tool-shed", "text=Arguments"),
@@ -195,19 +195,21 @@ def test_an_unknown_address_is_not_found_with_the_nav_and_a_tool_link_opens_its_
 def test_a_page_this_machine_only_answers_is_forbidden_inside_the_shell_with_where_to_open_it(
     app_server: UIServer, browser_page: Page
 ) -> None:
-    where = "http://127.0.0.1:8765/setup"
+    where = "http://localhost:8765/settings/machine"
     refusal = {
-        "error": f"The Setup tab shows this machine, so it only answers this machine. Open it at {where}."
+        "error": "This page shows how this machine is set up, so it only answers this machine. "
+        f"Open it at {where}."
     }
     browser_page.route(
-        "**/api/ui/setup", lambda route: route.fulfill(status=403, json={**refusal, "local_url": where})
+        "**/api/ui/settings/machine",
+        lambda route: route.fulfill(status=403, json={**refusal, "local_url": where}),
     )
-    open_app(browser_page, app_server, "/setup")
+    open_app(browser_page, app_server, "/settings/machine")
 
     expect(browser_page.locator("main h1")).to_have_text("Forbidden")
     expect(browser_page.locator("main p")).to_have_text(refusal["error"])
     expect(browser_page.get_by_role("navigation", name="breadcrumb")).to_contain_text("Forbidden")
-    expect(sidebar(browser_page).get_by_role("link", name="Setup")).to_be_visible()
+    expect(sidebar(browser_page).get_by_role("link", name="Jobs")).to_be_visible()
 
 
 def test_a_run_recorded_while_a_page_is_open_shows_without_a_reload(
@@ -471,7 +473,7 @@ def test_a_saved_theme_is_on_the_page_before_the_app_has_loaded(
 
 @pytest.mark.parametrize(
     "address",
-    ["/", "/jobs/echo", "/tools", "/tunnels", "/setup", "/view/echo", "/page/echo-x", "/no/such/page"],
+    ["/", "/jobs/echo", "/tools", "/tunnels", "/view/echo", "/page/echo-x", "/no/such/page"],
 )
 def test_at_phone_width_no_page_scrolls_sideways(
     app_server: UIServer, browser_page: Page, monkeypatch: pytest.MonkeyPatch, address: str

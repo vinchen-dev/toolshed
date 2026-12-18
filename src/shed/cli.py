@@ -519,7 +519,8 @@ def _list_features() -> None:
 
 def _unregistered(now: features.Choice, machine: Machine) -> bool:
     """Whether a switched-on feature lacks its MCP server in an agent whose CLI is on PATH, as `shed update`
-    finds them; the Setup tab counts agents by home folder, as the dashboard's PATH lacks their CLIs."""
+    finds them; the This machine tab of Settings counts agents by home folder, as the dashboard's PATH lacks
+    their CLIs."""
     from shed.agent_configs import MCP_CONFIGS
     from shed.uninstall import installed, unregistered
 

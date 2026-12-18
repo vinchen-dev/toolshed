@@ -43,6 +43,8 @@ src = ["src", "tests", "tools"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+# "›" separates a page from its tab in the dashboard's wording ("Settings › Lark"); it is meant, not a ">".
+allowed-confusables = ["›"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/shed/ui.py" = ["E501"]  # HTML templates read better unwrapped

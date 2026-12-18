@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/breadcrumb";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { type PageAnswer, Refusal } from "./api";
+import { type SettingsData, tabLabel } from "./pages/Settings";
 
 export interface Crumb {
   label: string;
@@ -20,7 +21,6 @@ const DRAWN: Record<string, string> = {
   "/": "Jobs",
   "/tools": "Tools",
   "/tunnels": "Tunnels",
-  "/setup": "Setup",
 };
 
 /** The heading of a page that could not be shown: Not found, Forbidden, or Error. */
@@ -40,6 +40,9 @@ export function trailFor(here: string, answer: PageAnswer | undefined, error: un
   if (job) {
     const name: Crumb = { label: decodeURIComponent(job[1]), to: run ? `/jobs/${job[1]}` : undefined };
     return [{ label: "Jobs", to: "/" }, name, ...(run ? [{ label: decodeURIComponent(run[2]) }] : [])];
+  }
+  if (answer.kind === "data" && /^\/settings(\/|$)/.test(here)) {
+    return [{ label: "Settings", to: "/settings" }, { label: tabLabel(answer.data as SettingsData) }];
   }
   if (answer.kind === "html") return [{ label: answer.title }];
   return [{ label: DRAWN[here] ?? "Not found" }];

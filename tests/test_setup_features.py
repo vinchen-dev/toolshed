@@ -1,4 +1,4 @@
-"""The dashboard with a feature switched off, and the Setup tab's Features section, on a test dashboard."""
+"""The dashboard with a feature switched off, and the Features tab of Settings, on a test dashboard."""
 
 from __future__ import annotations
 
@@ -79,8 +79,8 @@ def fetch(
 
 
 def setup_data(base: str, query: str = "") -> dict[str, Any]:
-    """The Setup tab's `/api/ui` answer: its data and, under "strip", its strip."""
-    answer = json.loads(urllib.request.urlopen(f"{base}/api/ui/setup{query}", timeout=5).read())
+    """The Features tab's `/api/ui` answer: its data and, under "strip", its strip."""
+    answer = json.loads(urllib.request.urlopen(f"{base}/api/ui/settings/features{query}", timeout=5).read())
     return {**answer["data"], "strip": answer["strip"]}
 
 
@@ -285,7 +285,10 @@ def test_flipping_a_switch_takes_effect_at_once_and_only_from_this_machine(
     assert fetch(f"{base}/setup/feature", {"name": "kit", "state": "off"}) == (200, "", "")
     assert features(base)["kit"]["on"] is False
     assert fetch(f"{base}/setup/feature", {"name": "late", "state": "on"})[2] == ""
-    assert fetch(f"{base}/setup/feature", {"name": "late", "state": "off"})[2] == "/setup?uninstall=late"
+    assert (
+        fetch(f"{base}/setup/feature", {"name": "late", "state": "off"})[2]
+        == "/settings/features?uninstall=late"
+    )
     for form, error in (
         ({"name": "nope", "state": "on"}, 'Unknown feature "nope" (features: kit, lark, late, sls)'),
         ({"name": "sls", "state": "off"}, "sls is needed by lark, which is on."),
@@ -400,7 +403,10 @@ def test_switching_off_a_feature_with_nothing_installed_goes_straight_back_to_th
     assert fetch(f"{base}/setup/feature", {"name": "fresh", "state": "on"})[2] == ""
     assert fetch(f"{base}/setup/feature", {"name": "fresh", "state": "off"})[2] == ""
     assert fetch(f"{base}/setup/feature", {"name": "late", "state": "on"})[2] == ""
-    assert fetch(f"{base}/setup/feature", {"name": "late", "state": "off"})[2] == "/setup?uninstall=late"
+    assert (
+        fetch(f"{base}/setup/feature", {"name": "late", "state": "off"})[2]
+        == "/settings/features?uninstall=late"
+    )
 
 
 def test_the_strip_counts_a_switched_off_feature_as_fine_and_a_bad_list_as_attention(

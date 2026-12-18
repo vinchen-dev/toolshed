@@ -1,7 +1,8 @@
 """The daily list's settings: the hours it is posted at and the days it is posted on.
 
 The file is ~/.config/shed/lark-track.toml (SHED_LARK_TRACK_SETTINGS overrides it), one flat table that the
-Tracked tab of the dashboard's Lark messages page writes back whole; no file means the defaults.
+Daily list in Lark card on the Lark tab of the dashboard's Settings writes back whole; no file means the
+defaults.
 """
 
 from __future__ import annotations

@@ -11,7 +11,7 @@ import { PageHeading, StatusContext } from "./kit";
 import { Job, type JobData } from "./pages/Job";
 import { Jobs, type JobsData } from "./pages/Jobs";
 import { Run, type RunPageData } from "./pages/Run";
-import { Setup, type SetupData } from "./pages/Setup";
+import { Settings, type SettingsData } from "./pages/Settings";
 import { Tools, type ToolsData } from "./pages/Tools";
 import { Tunnels, type TunnelsData } from "./pages/Tunnels";
 import { HealthBox, SetupBox } from "./StatusBox";
@@ -75,7 +75,7 @@ function Drawn({ here, data }: { here: string; data: unknown }) {
   if (here === "/") return <Jobs data={data as JobsData} />;
   if (here === "/tools") return <Tools data={data as ToolsData} />;
   if (here === "/tunnels") return <Tunnels data={data as TunnelsData} />;
-  if (here === "/setup") return <Setup data={data as SetupData} />;
+  if (here === "/settings" || here.startsWith("/settings/")) return <Settings data={data as SettingsData} />;
   if (/^\/jobs\/[^/]+\/runs\/[^/]+$/.test(here)) return <Run data={data as RunPageData} />;
   if (/^\/jobs\/[^/]+$/.test(here)) return <Job data={data as JobData} />;
   return <NotFound what={here} />;
@@ -121,12 +121,11 @@ export function Layout() {
   }, [here, location.search, location.hash, stale, shell.data?.build]);
 
   const refreshed = page.dataUpdatedAt ? new Date(page.dataUpdatedAt).toTimeString().slice(0, 8) : "-";
-  const status =
-    here === "/setup" && answer?.strip ? (
-      <SetupBox strip={answer.strip} />
-    ) : shell.data?.strip ? (
-      <HealthBox health={shell.data.strip} />
-    ) : null;
+  const status = answer?.strip ? (
+    <SetupBox strip={answer.strip} />
+  ) : shell.data?.strip ? (
+    <HealthBox health={shell.data.strip} />
+  ) : null;
   return (
     <SidebarProvider>
       <AppSidebar shell={shell.data} here={here} current={answer?.current} />

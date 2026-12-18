@@ -197,7 +197,8 @@ def tunnels_page(manager: TunnelManager, dashboard_port: int) -> dict[str, Any]:
 
 
 def setup_strip(sections: list[SetupSection], now: datetime) -> dict[str, Any]:
-    """The Setup tab's line under the nav: what is missing or needs attention, then how many checks pass."""
+    """The setup strip in the Settings page's status box: what is missing or needs attention, then how many
+    checks pass."""
     rows = [r for s in sections for r in s.rows]
     missing = sum(r.state == "missing" for r in rows)
     attention = sum(r.state == "attention" for r in rows)
@@ -245,8 +246,8 @@ def _box(kind: str, pieces: list[Piece]) -> dict[str, Any]:
 
 
 def setup_page(machine: Machine, uninstall: str, now: datetime) -> tuple[dict[str, Any], dict[str, Any]]:
-    """(data, strip) of the Setup tab: each section, the feature switches, and the uninstall pop-up while the
-    feature `uninstall` names is off and still installed."""
+    """(data, strip) of the setup on Settings: each section, the feature switches, and the uninstall pop-up
+    while the feature `uninstall` names is off and still installed."""
     from shed import setup_report  # local: setup_report imports shed.update, which imports shed.ui
     from shed.uninstall import PIECES
 

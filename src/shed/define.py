@@ -50,7 +50,7 @@ class Tool[I: BaseModel, R]:
 
 @dataclass(frozen=True, slots=True)
 class SetupRow:
-    """One piece of the machine's setup on the dashboard's Setup page."""
+    """One piece of the machine's setup on the This machine tab of the dashboard's Settings."""
 
     name: str
     state: SetupState
@@ -66,7 +66,8 @@ class SetupRow:
 
 @dataclass(frozen=True, slots=True)
 class SetupSection:
-    """A table on the Setup page. A tool adds its own from ``sections()`` in a ``setup.py`` beside it."""
+    """A table on the This machine tab of Settings. A tool adds its own from ``sections()`` in a ``setup.py``
+    beside it."""
 
     title: str
     note: str

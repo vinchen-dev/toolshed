@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
-from shed import cron, setup_button, ui, ui_app, ui_data
+from shed import cron, setup_button, ui, ui_app, ui_data, ui_settings
 from shed.cron import health
 from shed.features import choice, off_message, off_tools, switch_off, switch_on, unknown_feature
 from shed.lib.errors import ShedError, ToolError, UsageError
@@ -136,11 +136,17 @@ def _tunnels(
     return _data(handler.ui, "tunnels", page, busy=busy)
 
 
-def _setup(handler: ui.Handler, m: re.Match[str], query: Mapping[str, str], now: datetime) -> dict[str, Any]:
-    """The Setup tab, with the uninstall pop-up while the feature `?uninstall=` names is off and installed."""
-    local_only(handler, "/setup", "This page shows how this machine is set up")
-    page, strip = ui_data.setup_page(handler._machine(), query.get("uninstall", ""), now)
-    return {**_data(handler.ui, "setup", page), "strip": strip}
+def _settings(
+    handler: ui.Handler, m: re.Match[str], query: Mapping[str, str], now: datetime
+) -> dict[str, Any]:
+    """One tab of the Settings page, This machine when the address names none, with the setup strip."""
+    tab = m.group(1) or "machine"
+    local_only(handler, f"/settings/{tab}", "This page shows how this machine is set up")
+    found = ui_settings.settings_page(handler.ui, handler._machine(), tab, dict(query), now)
+    if found is None:
+        raise Refused(404, f"settings tab {tab}")
+    data, strip = found
+    return {**_data(handler.ui, "settings", data), "strip": strip}
 
 
 def _job(handler: ui.Handler, m: re.Match[str], query: Mapping[str, str], now: datetime) -> dict[str, Any]:
@@ -204,7 +210,7 @@ _PAGES: tuple[tuple[re.Pattern[str], PageFn], ...] = (
     (re.compile(r"^/$"), _jobs),
     (re.compile(r"^/tools$"), _tools),
     (re.compile(r"^/tunnels$"), _tunnels),
-    (re.compile(r"^/setup$"), _setup),
+    (ui._SETTINGS, _settings),
     (ui._JOB, _job),
     (ui._VIEW, _view),
     (ui._PAGE, _tool_page),
@@ -293,7 +299,7 @@ def _tunnel_act(handler: ui.Handler, m: re.Match[str], form: Form) -> dict[str, 
 
 
 def _setup_run(handler: ui.Handler, m: re.Match[str], form: Form) -> dict[str, Any]:
-    """The Setup tab's button: open Terminal on the setup script."""
+    """The This machine tab's button: open Terminal on the setup script."""
     try:
         return {"notice": setup_button.run_setup(handler.ui.state_dir, SHED_ROOT, sys.platform)}
     except ToolError as exc:
@@ -314,7 +320,7 @@ def _setup_feature(handler: ui.Handler, m: re.Match[str], form: Form) -> dict[st
         elif (left := switch_off([name], tools).states.get(name)) and installed(
             left.feature, handler._machine()
         ):
-            return {"location": f"/setup?uninstall={quote(name)}"}
+            return {"location": f"/settings/features?uninstall={quote(name)}"}
     except ShedError as exc:
         raise Refused(400, str(exc)) from None
     return {}
@@ -338,18 +344,42 @@ def _setup_uninstall(handler: ui.Handler, m: re.Match[str], form: Form) -> dict[
         raise Refused(400, str(exc)) from None
 
 
-def _page_save(handler: ui.Handler, m: re.Match[str], form: Form) -> dict[str, Any]:
-    """Hand a form to the tool's submit(); its answer is the notice, its ToolError the error."""
-    srv, tool = handler.ui, m.group(1)
-    if feature := off_tools(srv.tools_dir).get(tool):
+def _submit(
+    handler: ui.Handler, tool: str, find: Callable[[], ui.SubmitFn | None], missing: str, form: Form
+) -> dict[str, Any]:
+    """Hand a form to the submit() `find` loads once the tool's feature is known to be on; its answer is the
+    notice, its ToolError the error, and nothing found answers 404 with `missing`."""
+    if feature := off_tools(handler.ui.tools_dir).get(tool):
         raise Refused(404, off_message(tool, feature))
-    found = srv.page_for(tool)
-    if found is None:
-        raise Refused(404, f"{tool} has no page")
+    submit = find()
+    if submit is None:
+        raise Refused(404, missing)
     try:
-        return {"notice": found.submit(_first(form))}
+        return {"notice": submit(_first(form))}
     except ToolError as exc:
         raise Refused(400, str(exc)) from None
+
+
+def _page_save(handler: ui.Handler, m: re.Match[str], form: Form) -> dict[str, Any]:
+    """A save on a tool's own page."""
+    tool = m.group(1)
+
+    def find() -> ui.SubmitFn | None:
+        found = handler.ui.page_for(tool)
+        return found.submit if found else None
+
+    return _submit(handler, tool, find, f"{tool} has no page", form)
+
+
+def _settings_save(handler: ui.Handler, m: re.Match[str], form: Form) -> dict[str, Any]:
+    """A save in a card on Settings, by the tool the address names in the feature it names."""
+    feature, tool = m.group(1), m.group(2)
+
+    def find() -> ui.SubmitFn | None:
+        found = ui_settings.settings_target(handler.ui.tools_dir, feature, tool)
+        return found.submit if found else None
+
+    return _submit(handler, tool, find, f"{tool} has no settings in {feature}", form)
 
 
 def _fixed(address: str) -> Callable[[re.Match[str]], str]:
@@ -362,18 +392,29 @@ _ACTIONS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str]], str], str, Acti
     (re.compile(r"^/tunnels$"), _fixed("/tunnels"), TUNNELS_WHAT, _tunnel_add),
     (re.compile(r"^/tunnels/install$"), _fixed("/tunnels"), TUNNELS_WHAT, _tunnel_install),
     (ui._TUNNEL_ACTION, _fixed("/tunnels"), TUNNELS_WHAT, _tunnel_act),
-    (re.compile(r"^/setup/run$"), _fixed("/setup"), "This button sets up this machine", _setup_run),
+    (
+        re.compile(r"^/setup/run$"),
+        _fixed("/settings/machine"),
+        "This button sets up this machine",
+        _setup_run,
+    ),
     (
         re.compile(r"^/setup/feature$"),
-        _fixed("/setup"),
+        _fixed("/settings/features"),
         "This switch changes what this machine runs",
         _setup_feature,
     ),
     (
         re.compile(r"^/setup/uninstall$"),
-        _fixed("/setup"),
+        _fixed("/settings/features"),
         "This button uninstalls a feature",
         _setup_uninstall,
     ),
     (ui._PAGE, lambda m: f"/page/{m.group(1)}", "This page changes settings", _page_save),
+    (
+        re.compile(r"^/settings/([a-z0-9-]+)/([a-z0-9-]+)$"),
+        lambda m: f"/settings/{m.group(1)}",
+        "This page changes settings",
+        _settings_save,
+    ),
 )

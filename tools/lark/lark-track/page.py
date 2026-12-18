@@ -1,14 +1,10 @@
-"""The Tracked tab of the dashboard's Lark messages page: the tracked list as the job left it, ongoing and
-resolved, each with a button that resolves or reopens it, then the daily list's settings and how to track a
-message from Lark.
-
-It reads only the record, the settings and whether a sign-in is saved, and never asks Lark. The dashboard
-serves a tool's page to the machine it runs on and to nothing else, and writes the h1 and tabs above it.
+"""The dashboard's Lark messages page: the tracked list as the job left it, each item with a button that
+resolves or reopens it, then how to track a message from Lark; its settings are on the Lark tab of Settings.
+It reads only the record, the settings and whether a sign-in is saved, never Lark, and writes its own h1.
 """
 
 from __future__ import annotations
 
-import re
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
@@ -22,28 +18,19 @@ from . import record as records
 from .settings import Settings
 from .tool import session_module
 
-TITLE = "Tracked"
-TAB_OF = "lark-send"
+TITLE = "Lark messages"
+ICON = "message-square"
 ROUTE = "/page/lark-track"
 UNKNOWN = "Unknown request; nothing was changed"
 NOT_LISTED = "That item is not on the tracked list; nothing was changed"
-BAD_HOURS = "List hours are one to four whole hours from 0 to 23, separated by commas; nothing was changed"
-BAD_DAYS = "List days must be weekdays or every day; nothing was changed"
 UNCHANGED = "Nothing changed"
 CRON = '[jobs.lark-track]\ntool = "lark-track"\nevery = "5m"\nargs = { work = true }\nkeep = 300'
 HOW = {"reaction": "Done reaction", "dashboard": "Dashboard"}
-LIST_HELP = (
-    "Posted to your default chat at each hour, only when something is ongoing. A list missed while the Mac "
-    "was asleep is posted when it wakes, the same day."
-)
+HEADING = "<h1>Lark messages <small>what you are tracking, until you resolve it</small></h1>"
+POINTER = '<p class="muted">Settings for this page are in <a href="/settings/lark">Settings › Lark</a>.</p>'
 HELP_RESOLVE = (
     "To resolve one from your phone, give the bot's Tracking message, or a single mention alert, a Done "
     "reaction. Mentions, private messages and threads are added by themselves."
-)
-# The dashboard has no style for a text field or a select, so the page carries its own.
-FIELD = (
-    'style="font:inherit;font-size:13px;min-height:28px;padding:2px 8px;border:1px solid var(--line-strong);'
-    'border-radius:6px;background:var(--surface);color:inherit"'
 )
 
 
@@ -167,24 +154,6 @@ def _resolved(items: dict[str, records.Item], at: int) -> str:
     return heading + f'<div class="scroll"><table class="data">{head}{rows}</table></div>'
 
 
-def _list_form(config: Settings) -> str:
-    hours = ", ".join(str(hour) for hour in config.list_hours)
-    days = "".join(
-        f'<option value="{value}"{" selected" if value == config.list_days else ""}>{value}</option>'
-        for value in ("weekdays", "every day")
-    )
-    return (
-        f'<h2>Daily list in Lark</h2><p class="muted">{esc(LIST_HELP)}</p>'
-        f'<form method="post" action="{ROUTE}" '
-        'style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
-        '<input type="hidden" name="action" value="list">'
-        f'<label for="list_hours">Hours</label><input id="list_hours" type="text" name="list_hours" '
-        f'value="{esc(hours)}" {FIELD}>'
-        f'<label for="list_days">Days</label><select id="list_days" name="list_days" {FIELD}>{days}</select>'
-        '<button class="primary" type="submit">Save</button></form>'
-    )
-
-
 def _help() -> str:
     return (
         "<h2>Track a message from Lark</h2>"
@@ -194,27 +163,23 @@ def _help() -> str:
     )
 
 
-def badge() -> str:
-    """How many are ongoing, beside the tab's label; nothing when none is."""
-    ongoing = sum(one.state == "ongoing" for one in records.pruned(records.load(), int(now())).items.values())
-    return str(ongoing) if ongoing else ""
-
-
 def page(query: Mapping[str, str]) -> str:
-    """The tracked list from the record, the daily list's settings and how to track; Lark is not asked."""
+    """The tracked list from the record and how to track; Lark is not asked."""
     config = settings.load()
     record = records.load()
     at = int(now())
     items = records.pruned(record, at).items
     if record.began is None:
         parts = [
+            HEADING,
+            POINTER,
             '<div class="empty"><p>The job hasn\'t run yet. '
             "Add it to <code>~/.config/shed/cron.toml</code>:</p>"
-            f"<pre>{esc(CRON)}</pre></div>"
+            f"<pre>{esc(CRON)}</pre></div>",
         ]
     else:
-        parts = [_facts(items, record, config, at)]
-    parts += [_ongoing(items, at), _resolved(items, at), _list_form(config), _help()]
+        parts = [HEADING, POINTER, _facts(items, record, config, at)]
+    parts += [_ongoing(items, at), _resolved(items, at), _help()]
     return "\n".join(parts)
 
 
@@ -235,41 +200,9 @@ def _flip(form: Mapping[str, str], to: records.State) -> str:
     return f"{'Resolved' if to == 'resolved' else 'Reopened'}: {records.about(one)}"
 
 
-def _hours(text: str) -> list[int]:
-    """One to four whole hours from 0 to 23, separated by commas, in order; anything else is refused."""
-    parts = [one.strip() for one in text.split(",")]
-    if not 1 <= len(parts) <= 4 or not all(re.fullmatch(r"[0-9]{1,2}", one) for one in parts):
-        raise ToolError(BAD_HOURS)
-    hours = sorted({int(one) for one in parts})
-    if hours[-1] > 23:
-        raise ToolError(BAD_HOURS)
-    return hours
-
-
-def _at_hours(hours: list[int]) -> str:
-    shown = [f"{hour:02d}:00" for hour in hours]
-    return shown[0] if len(shown) == 1 else f"{', '.join(shown[:-1])} and {shown[-1]}"
-
-
-def _set_list(form: Mapping[str, str]) -> str:
-    if "list_hours" not in form or "list_days" not in form:
-        raise ToolError(UNKNOWN)
-    hours = _hours(form["list_hours"])
-    days = form["list_days"]
-    if days not in ("weekdays", "every day"):
-        raise ToolError(BAD_DAYS)
-    config = settings.load()
-    changed = config.model_copy(update={"list_hours": hours, "list_days": days})
-    if changed == config:
-        return UNCHANGED
-    settings.save(changed)
-    return f"Saved: the list at {_at_hours(hours)} on {days}"
-
-
 ACTIONS: dict[str, Callable[[Mapping[str, str]], str]] = {
     "resolve": lambda form: _flip(form, "resolved"),
     "reopen": lambda form: _flip(form, "ongoing"),
-    "list": _set_list,
 }
 
 

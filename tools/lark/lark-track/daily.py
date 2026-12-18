@@ -21,7 +21,7 @@ NOT_DUE = "no list is due"
 NOTHING = "nothing ongoing"
 BODY = (
     "Oldest first. Resolve one with a Done reaction on the personal bot's message about it, or on the "
-    "Tracked tab of the dashboard's Lark messages page."
+    "dashboard's Lark messages page."
 )
 COLUMNS = (
     {"title": "Since", "width": "12%"},
@@ -85,6 +85,6 @@ def message(items: list[records.Item], at: int) -> tuple[str, str, list[str]]:
     parts = ["table: " + json.dumps({"columns": COLUMNS, "rows": rows}, ensure_ascii=False)]
     if len(ordered) > DAILY_ROWS:
         page = f"http://127.0.0.1:{DEFAULT_PORT}/page/lark-track"
-        where = "on the Tracked tab of the dashboard's Lark messages page"
+        where = "on the dashboard's Lark messages page"
         parts.append(f"text: and {len(ordered) - DAILY_ROWS} more {where}: {page}")
     return f"{len(ordered)} ongoing on your tracked list", BODY, parts

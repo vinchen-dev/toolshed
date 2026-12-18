@@ -80,7 +80,8 @@ def test_every_page_answer_has_a_title_a_stamp_a_kind_and_the_idle_thirty_second
         ("/", "data"),
         ("/tools", "data"),
         ("/tunnels", "data"),
-        ("/setup", "data"),
+        ("/settings", "data"),
+        ("/settings/features", "data"),
         ("/jobs/echo", "data"),
         (f"/jobs/echo/runs/{stem}", "data"),
         ("/view/echo", "html"),
@@ -128,7 +129,7 @@ def test_an_embedded_body_is_what_the_pages_own_builder_gives_for_the_same_state
 
 def test_a_post_to_an_app_address_that_names_no_action_is_a_json_not_found(server: UIServer) -> None:
     host, port = server.server_address[0], server.server_address[1]
-    for address in ("/api/ui/bogus", "/api/ui/jobs/echo", "/api/ui/setup"):
+    for address in ("/api/ui/bogus", "/api/ui/jobs/echo", "/api/ui/settings/machine"):
         req = urllib.request.Request(f"http://{host}:{port}{address}", data=b"", method="POST")
         req.add_header("Origin", f"http://{host}:{port}")
         with pytest.raises(urllib.error.HTTPError) as caught:
@@ -152,7 +153,7 @@ def test_a_request_from_a_peer_that_is_not_loopback_is_refused_before_anything_i
     monkeypatch.setattr(server, "RequestHandlerClass", Stranger)
     port = server.server_address[1]
 
-    for address in ("/api/ui/setup", "/api/ui/page/echo-x"):
+    for address in ("/api/ui/settings/machine", "/api/ui/page/echo-x"):
         status, answer = fetch(f"{server.url()}{address}")
         assert (
             status == 403

@@ -46,7 +46,6 @@ function groups(shell: Shell | undefined): [string, NavLink[]][] {
         { to: "/", label: "Jobs", fallback: "clock", count: shell?.strip?.jobs },
         { to: "/tools", label: "Tools", fallback: "wrench" },
         { to: "/tunnels", label: "Tunnels", fallback: "arrow-right-left" },
-        { to: "/setup", label: "Setup", fallback: "settings-2" },
       ],
     ],
     ["Views", linked(shell?.views ?? {}, "/view/", "layout-dashboard")],
@@ -54,7 +53,31 @@ function groups(shell: Shell | undefined): [string, NavLink[]][] {
   ];
 }
 
-/** The left sidebar: the house mark and version, every page grouped, then the scheduler and the theme button. */
+/** The Settings link at the sidebar's foot, marked on every Settings tab. */
+function SettingsLink({ here }: { here: string }) {
+  const { setOpenMobile } = useSidebar();
+  const { name, Icon } = iconFor("settings", "settings");
+  const active = marked("/settings", here, undefined);
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton asChild isActive={active} className="text-sm">
+          <Link
+            to="/settings"
+            aria-current={active ? "page" : undefined}
+            onClick={() => setOpenMobile(false)}
+          >
+            <Icon data-icon={name} aria-hidden="true" />
+            <span>Settings</span>
+          </Link>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  );
+}
+
+/** The left sidebar: the house mark and version, every page grouped, then Settings, the scheduler and the theme
+ * button at its foot. */
 export function AppSidebar({ shell, here, current }: { shell?: Shell; here: string; current?: string }) {
   const { setOpenMobile } = useSidebar();
   return (
@@ -116,11 +139,14 @@ export function AppSidebar({ shell, here, current }: { shell?: Shell; here: stri
             ))}
         </nav>
       </SidebarContent>
-      <SidebarFooter className="flex-row items-center justify-between border-t px-4 py-3">
-        {shell && (
-          <Pill kind={shell.scheduler ? "ok" : "off"}>{`scheduler ${shell.scheduler ? "on" : "off"}`}</Pill>
-        )}
-        <ThemeButton />
+      <SidebarFooter className="gap-2 border-t p-2 pb-3">
+        <SettingsLink here={here} />
+        <div className="flex items-center justify-between px-2">
+          {shell && (
+            <Pill kind={shell.scheduler ? "ok" : "off"}>{`scheduler ${shell.scheduler ? "on" : "off"}`}</Pill>
+          )}
+          <ThemeButton />
+        </div>
       </SidebarFooter>
     </Sidebar>
   );

@@ -1,4 +1,5 @@
-"""Helpers for the rows of the dashboard's Setup tab, shared by the host's checks and a tool's setup.py."""
+"""Helpers for the rows of the This machine tab of the dashboard's Settings, shared by the host's checks and
+a tool's setup.py."""
 
 from __future__ import annotations
 

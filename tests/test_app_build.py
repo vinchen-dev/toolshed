@@ -104,7 +104,17 @@ def test_the_apps_hashed_files_are_served_for_a_year_and_nothing_else_under_them
     assert status == 200 and headers["Content-Type"] == "font/woff2" and body[:4] == b"wOF2"
 
 
-PAGES = ("/", "/tools", "/tunnels", "/setup", "/jobs/echo", "/jobs/echo/runs/20261217-093000", "/view/echo")
+PAGES = (
+    "/",
+    "/tools",
+    "/tunnels",
+    "/setup",
+    "/settings",
+    "/settings/machine",
+    "/jobs/echo",
+    "/jobs/echo/runs/20261217-093000",
+    "/view/echo",
+)
 
 
 def test_every_page_address_is_the_app_and_it_can_never_be_framed(server: UIServer) -> None:

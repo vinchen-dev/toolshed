@@ -10,10 +10,12 @@ import httpx
 import pytest
 
 from shed import ToolError
-from shed.registry import load_tool_module
+from shed.registry import TOOLS_DIR, load_tool_module
+from shed.ui import tool_page
+from shed.ui_settings import tool_settings
 
 module = load_tool_module("lark-send")
-page = importlib.import_module(f"{module.__package__}.page")
+settings_page = importlib.import_module(f"{module.__package__}.settings_page")
 login = load_tool_module("lark-login")
 lark = importlib.import_module(f"{load_tool_module('lark-approval').__package__}.lark_client")
 
@@ -67,9 +69,9 @@ def bot(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeBot:
     env_file = tmp_path / "lark-personal.env"
     env_file.write_text("LARK_APP_ID=cli_app\nLARK_APP_SECRET=APP-SECRET\n")
     monkeypatch.setattr(login, "ENV_FILE", env_file)
-    monkeypatch.setattr(page, "make_client", fake.make_client)
-    monkeypatch.setattr(page, "now", lambda: NOW)
-    page.forget_listing()
+    monkeypatch.setattr(settings_page, "make_client", fake.make_client)
+    monkeypatch.setattr(settings_page, "now", lambda: NOW)
+    settings_page.forget_listing()
     return fake
 
 
@@ -79,11 +81,11 @@ def saved(tmp_path: Path) -> dict[str, Any]:
 
 
 def refresh() -> str:
-    return page.submit({"action": "refresh"})
+    return settings_page.submit({"action": "refresh"})
 
 
 def act(action: str, chat_id: str) -> str:
-    return page.submit({"action": action, "chat_id": chat_id})
+    return settings_page.submit({"action": action, "chat_id": chat_id})
 
 
 def refused(action: str, chat_id: str) -> str:
@@ -92,17 +94,17 @@ def refused(action: str, chat_id: str) -> str:
     return str(caught.value)
 
 
-def test_the_page_asks_lark_only_when_refresh_is_pressed(bot: FakeBot) -> None:
-    first = page.page({})
+def test_the_section_asks_lark_only_when_refresh_is_pressed(bot: FakeBot) -> None:
+    first = settings_page.section({})
     assert NOT_ASKED in first and '<button type="submit">Refresh</button>' in first
-    assert ALLOW not in first and page.page({}) == first
+    assert ALLOW not in first and settings_page.section({}) == first
     assert bot.listings == 0
     assert refresh() == "Lark says the personal bot is in 2 chats"
     assert bot.listings == 1
-    listed = page.page({})
+    listed = settings_page.section({})
     assert NOT_ASKED not in listed and listed.count(ALLOW) == 2
     assert "Asked Lark at 2096-10-02 15:06:40 (Manila time)." in listed
-    assert page.page({}) == listed and bot.listings == 1
+    assert settings_page.section({}) == listed and bot.listings == 1
 
 
 @pytest.mark.parametrize(
@@ -116,38 +118,38 @@ def test_refresh_says_how_many_chats_lark_reported(
     assert refresh() == f"Lark says the personal bot is in {said}"
 
 
-def test_the_page_shows_the_send_list_and_offers_the_other_fetched_chats(bot: FakeBot) -> None:
+def test_the_section_shows_the_send_list_and_offers_the_other_fetched_chats(bot: FakeBot) -> None:
     refresh()
-    empty = page.page({})
+    empty = settings_page.section({})
     assert (
         "The personal bot posts only to the chats on this list. With none listed, nothing is sent." in empty
     )
     assert "No chat is on the send list, so nothing can be sent." in empty
     assert empty.count(ALLOW) == 2
     act("allow", "oc_private")
-    html = page.page({})
+    html = settings_page.section({})
     assert "No chat is on the send list" not in html
     assert html.count(ALLOW) == 1 and 'name="chat_id" value="oc_team"' in html
     assert ">default</span>" in html and "on the send list" in html
     assert "Make default" not in html and ">Remove</button>" in html
     assert "To allow another chat, add the personal bot to it in Lark, then press Refresh." in html
-    assert "<h1" not in html  # the dashboard writes Lark messages' h1, above its tabs
+    assert "<h1" not in html and "<h2" not in html  # the dashboard titles the card
 
 
 def test_the_refresh_form_is_never_inside_a_paragraph(bot: FakeBot) -> None:
     # A browser ends a paragraph where a form starts, which drops the row's styling.
     inside = re.compile(r"<p\b[^>]*>(?:(?!</p>).)*<form", re.DOTALL)
-    assert not inside.search(page.page({}))
+    assert not inside.search(settings_page.section({}))
     refresh()
-    assert not inside.search(page.page({}))
+    assert not inside.search(settings_page.section({}))
 
 
 def test_names_from_lark_are_escaped(bot: FakeBot) -> None:
     bot.chats = [{"chat_id": "oc_x", "name": "<script>alert(1)</script>"}]
     refresh()
-    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page.page({})
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in settings_page.section({})
     act("allow", "oc_x")
-    html = page.page({})
+    html = settings_page.section({})
     assert "<script>" not in html and html.count("&lt;script&gt;alert(1)&lt;/script&gt;") == 2
 
 
@@ -166,27 +168,27 @@ def test_a_refresh_lark_cannot_answer_says_why_and_keeps_what_the_page_had(
 ) -> None:
     refresh()
     act("allow", "oc_private")
-    before = page.page({})
+    before = settings_page.section({})
     bot.failure = failure
     with pytest.raises(ToolError) as caught:
         refresh()
     assert str(caught.value) == CANNOT_ASK + why
-    assert page.page({}) == before and "Owner and bot" in before
+    assert settings_page.section({}) == before and "Owner and bot" in before
 
 
 def test_missing_credentials_show_only_when_lark_is_asked_and_the_page_keeps_what_it_had(
     bot: FakeBot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     refresh()
-    before = page.page({})
+    before = settings_page.section({})
     monkeypatch.setattr(login, "ENV_FILE", tmp_path / "absent.env")
-    assert page.page({}) == before and before.count(ALLOW) == 2
+    assert settings_page.section({}) == before and before.count(ALLOW) == 2
     with pytest.raises(ToolError) as caught:
         refresh()
     message = str(caught.value)
     assert message.startswith(CANNOT_ASK + "Missing LARK_APP_ID or LARK_APP_SECRET in ")
     assert "APP-SECRET" not in message
-    assert page.page({}) == before
+    assert settings_page.section({}) == before
 
 
 def test_allowing_a_chat_saves_it_and_only_the_first_becomes_the_default(
@@ -207,13 +209,13 @@ def test_a_chat_the_personal_bot_is_not_in_cannot_be_added_even_from_an_old_fetc
     bot: FakeBot, tmp_path: Path
 ) -> None:
     refresh()
-    assert page.page({}).count(ALLOW) == 2
+    assert settings_page.section({}).count(ALLOW) == 2
     bot.chats = [PRIVATE]
     assert refused("allow", "oc_team") == "That chat is not one the personal bot is in, so it was not added"
     assert refused("allow", "oc_forged") == "That chat is not one the personal bot is in, so it was not added"
     assert saved(tmp_path) == {}
     assert bot.listings == 3
-    assert page.page({}).count(ALLOW) == 1  # each check is a fresh fetch, and the page shows it
+    assert settings_page.section({}).count(ALLOW) == 1  # each check is a fresh fetch, and the page shows it
 
 
 def test_a_second_chat_with_a_listed_name_is_refused(bot: FakeBot, tmp_path: Path) -> None:
@@ -236,7 +238,7 @@ def test_removing_a_chat_and_what_happens_to_the_default(bot: FakeBot, tmp_path:
     )
     assert saved(tmp_path) == {"chats": [{"name": "Team Alpha", "chat_id": "oc_team"}]}
     assert refused("remove", "oc_private") == "That chat is not on the send list; nothing was changed"
-    assert "Make default" in page.page({})
+    assert "Make default" in settings_page.section({})
 
 
 def test_choosing_the_default(bot: FakeBot, tmp_path: Path) -> None:
@@ -254,7 +256,7 @@ def test_a_form_the_page_did_not_make_changes_nothing(
     bot: FakeBot, tmp_path: Path, form: dict[str, str]
 ) -> None:
     with pytest.raises(ToolError) as caught:
-        page.submit(form)
+        settings_page.submit(form)
     assert str(caught.value) == "Unknown request; nothing was changed"
     assert saved(tmp_path) == {} and bot.listings == 0
 
@@ -262,7 +264,7 @@ def test_a_form_the_page_did_not_make_changes_nothing(
 def test_a_personal_bot_in_very_many_chats_is_listed_up_to_five_hundred(bot: FakeBot) -> None:
     bot.chats = [{"chat_id": f"oc_{n}", "name": f"Group {n}"} for n in range(620)]
     assert refresh() == "Lark says the personal bot is in 500 chats (only the first 500 were read)"
-    html = page.page({})
+    html = settings_page.section({})
     assert "Showing the first 500 chats." in html
     assert html.count(ALLOW) == 500 and len(bot.calls) == 5
     assert bot.built == [("cli_app", "APP-SECRET")]
@@ -272,3 +274,11 @@ def test_a_chat_without_a_name_gets_a_label_that_is_not_its_id(bot: FakeBot, tmp
     bot.chats = [{"chat_id": "oc_abcdef123456", "name": ""}]
     assert act("allow", "oc_abcdef123456") == '"Unnamed chat 123456" can now be sent to and is the default'
     assert saved(tmp_path)["chats"] == [{"name": "Unnamed chat 123456", "chat_id": "oc_abcdef123456"}]
+
+
+def test_the_send_list_is_the_lark_settings_card_and_no_page_of_its_own() -> None:
+    found = tool_settings("lark-send", TOOLS_DIR)
+
+    assert found is not None and found.title == "Send list"
+    assert settings_page.ROUTE == "/settings/lark/lark-send"
+    assert tool_page("lark-send", TOOLS_DIR) is None

@@ -1,4 +1,5 @@
-"""The Setup tab's one button: the script it opens in Terminal, run here against fake commands."""
+"""The Settings page's setup and uninstall buttons: the scripts they open in Terminal, run here against fake
+commands."""
 
 from __future__ import annotations
 
@@ -20,6 +21,12 @@ def fake(folder: Path, name: str) -> None:
 
 def run(tmp_path: Path, *commands: str, agents_writable: bool = True) -> list[str]:
     """Run the button's script with only these fake commands on PATH; gives back what it called, in order."""
+    return run_script(tmp_path, *commands, agents_writable=agents_writable)[0]
+
+
+def run_script(tmp_path: Path, *commands: str, agents_writable: bool = True) -> tuple[list[str], str]:
+    """Run the button's script with only these fake commands on PATH: what it called, in order, and what
+    it printed."""
     home, bin_dir, calls = tmp_path / "home", tmp_path / "bin", tmp_path / "calls.log"
     agents = home / "Library" / "LaunchAgents"
     agents.mkdir(parents=True)
@@ -31,10 +38,12 @@ def run(tmp_path: Path, *commands: str, agents_writable: bool = True) -> list[st
     agents.chmod(0o755 if agents_writable else 0o555)
     try:
         env = {"HOME": str(home), "PATH": f"{bin_dir}:/usr/bin:/bin", "CALLS": str(calls)}
-        subprocess.run(["/bin/zsh", str(script)], env=env, capture_output=True, timeout=30, check=False)
+        done = subprocess.run(
+            ["/bin/zsh", str(script)], env=env, capture_output=True, text=True, timeout=30, check=False
+        )
     finally:
         agents.chmod(0o755)
-    return calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+    return (calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []), done.stdout
 
 
 def test_the_script_updates_the_shed_then_restarts_the_dashboard_from_the_checkout(tmp_path: Path) -> None:
@@ -45,6 +54,11 @@ def test_the_script_asks_for_sudo_only_when_launch_agents_is_not_writable(tmp_pa
     called = run(tmp_path, "uv", "sudo", agents_writable=False)
     assert called[0] == "uv run shed update" and called[-1] == "uv run shed start"
     assert called[1].startswith("sudo chown ") and called[1].endswith("/home/Library/LaunchAgents")
+
+
+def test_the_script_ends_by_saying_where_to_see_what_is_set_up(tmp_path: Path) -> None:
+    output = run_script(tmp_path, "uv", "sudo")[1]
+    assert output.splitlines()[-1] == "Done. Reload Settings › This machine to see what is set up."
 
 
 def test_the_script_installs_uv_with_homebrew_first_when_uv_is_missing(tmp_path: Path) -> None:
@@ -78,9 +92,12 @@ def test_the_uninstall_script_runs_the_uninstall_for_the_ticked_pieces_from_the_
     script = tmp_path / "uninstall.command"
     script.write_text(setup_button.uninstall_script(tmp_path / "tool shed", "lark", ["mcp", "jobs"]))
     env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "CALLS": str(tmp_path / "calls.log")}
-    subprocess.run(["/bin/zsh", str(script)], env=env, capture_output=True, timeout=30, check=False)
+    done = subprocess.run(
+        ["/bin/zsh", str(script)], env=env, capture_output=True, text=True, timeout=30, check=False
+    )
     calls = (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
     assert calls == ["uv run shed features uninstall lark --remove mcp --remove jobs"]
+    assert done.stdout.splitlines()[-1] == "Done. Reload Settings › Features to see what is left."
 
 
 def test_the_uninstall_button_refuses_off_a_mac_and_says_what_to_run_instead(tmp_path: Path) -> None:

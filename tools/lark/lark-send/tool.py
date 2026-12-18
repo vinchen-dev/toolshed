@@ -61,7 +61,7 @@ SEND_PERMISSION = "im:message:send_as_bot"
 BUZZ_PERMISSION = "im:message.urgent"
 """Lark also names im:message.urgent:app_send, an older permission that can no longer be added."""
 ENABLE = "on the personal bot and publish a version"
-PAGE = 'the dashboard\'s "Lark messages" page'
+PAGE = 'the dashboard\'s "Settings › Lark" tab'
 
 
 class Input(BaseModel):
@@ -434,7 +434,7 @@ TOOL = Tool(
     name="lark-send",
     description=(
         "Post a message, as a card with an optional title, to the owner's Lark as the personal bot. It can "
-        "only reach a chat on the send list the owner keeps on the dashboard's Lark messages page: with no "
+        "only reach a chat on the send list the owner keeps on the dashboard's Settings › Lark tab: with no "
         "--to it posts to the list's default chat, and a chat id, a person or any chat not on the list is "
         "refused. Use it to tell the owner something, for example that a long task has finished. It never "
         "tags anyone. With --buzz it also buzzes the owner, and only the owner, on that message."

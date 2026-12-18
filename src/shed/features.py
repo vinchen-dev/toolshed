@@ -17,7 +17,9 @@ from typing import Any, Literal, TypeGuard
 from shed.lib.errors import ShedError, ToolError, UsageError
 from shed.registry import MANIFEST, TOOLS_DIR, feature_names, list_groups
 
-LIST_HEADER = "# Features switched on for this machine; written by `shed features` and the Setup tab.\n"
+LIST_HEADER = (
+    "# Features switched on for this machine; written by `shed features` and the dashboard's Settings page.\n"
+)
 NOT_A_LIST = "its `on` is not a list of feature names"
 
 type Reason = Literal["chosen", "starter", "needed"]

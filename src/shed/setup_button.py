@@ -1,4 +1,5 @@
-"""The Setup tab's buttons: open Terminal on a script that sets this machine up, or uninstalls a feature.
+"""The Settings page's setup buttons: open Terminal on a script that sets this machine up, or uninstalls
+a feature.
 
 It runs in Terminal, not in the dashboard: only the user's own shell has the PATH that finds `claude` and
 `codex`, can ask for the sudo password the LaunchAgents step needs, and can restart the dashboard.
@@ -42,7 +43,7 @@ fi
 echo "== shed start"
 uv run shed start
 echo
-echo "Done. Reload the Setup tab to see what is set up."
+echo "Done. Reload Settings › This machine to see what is set up."
 """
 
 
@@ -59,7 +60,7 @@ def uninstall_script(shed_root: Path, feature: str, pieces: Sequence[str]) -> st
 cd {shlex.quote(str(shed_root))} || exit 1
 uv run shed features uninstall {shlex.quote(feature)} {removes}
 echo
-echo "Done. Reload the Setup tab to see what is left."
+echo "Done. Reload Settings › Features to see what is left."
 """
 
 

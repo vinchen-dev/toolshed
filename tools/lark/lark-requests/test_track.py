@@ -22,8 +22,7 @@ LINK = "https://applink.larksuite.com/client/message/link/open?token=AbCdEf123%3
 CHAT_LINK = "https://applink.larksuite.com/client/chat/open?openChatId=oc_private"
 TRACKING = (
     "It stays on your tracked list until you resolve it. Give this message a Done reaction (✅) when it is "
-    "resolved, or press Resolve on the Tracked tab of the dashboard's "
-    "Lark messages page."
+    "resolved, or press Resolve on the dashboard's Lark messages page."
 )
 NOTHING = (
     "oc_private",
@@ -214,12 +213,12 @@ def test_a_message_already_tracked_adds_nothing_and_does_not_reopen_it(tracking:
         (
             "oc_private",
             "Already tracked: payouts",
-            "It is ongoing on the Tracked tab of the dashboard's Lark messages page; nothing new was added.",
+            "It is ongoing on the dashboard's Lark messages page; nothing new was added.",
         ),
         (
             "oc_private",
             "Already tracked: payouts",
-            "It is resolved on the Tracked tab of the dashboard's Lark messages page; nothing new was added.",
+            "It is resolved on the dashboard's Lark messages page; nothing new was added.",
         ),
     ]
     assert [(key, one.state, one.request) for key, one in items().items()] == [
@@ -280,7 +279,7 @@ def test_track_in_a_reply_to_a_mention_alert_whose_mention_is_tracked_adds_nothi
         (
             "oc_private",
             "Already tracked: mentioned you",
-            "It is ongoing on the Tracked tab of the dashboard's Lark messages page; nothing new was added.",
+            "It is ongoing on the dashboard's Lark messages page; nothing new was added.",
         )
     ]
     assert list(items()) == ["om_mention"]
