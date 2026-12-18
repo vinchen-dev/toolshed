@@ -22,6 +22,24 @@ _Avoid_: disabled (a job's `enabled = false`), removed
 Removing what the shed set up for a switched-off feature on this machine: its MCP registration, skill links, event hooks and, when asked, scheduled jobs. Never the feature's own data.
 _Avoid_: delete, purge
 
+### Dashboard
+
+**App shell**:
+The frame of the dashboard app that every page shares: the nav, the health strip, the theme button and the refresh, around the page the address names.
+_Avoid_: layout, chrome, template
+
+**Embedded page**:
+A dashboard page whose HTML the server still builds, shown inside the app shell, which handles its links and forms. Every tool view and tool page is one until its tool is ported.
+_Avoid_: legacy page, iframe, server page
+
+**Ported**:
+Said of a tool whose view or page the app draws itself from the data its `view.py` or `page.py` returns, instead of embedding its HTML.
+_Avoid_: migrated, converted, rewritten
+
+**Settings page**:
+The dashboard page that holds this machine's setup and every setting, a tab each: This machine (the Setup tab until 2026-12-18), Features, a tab per switched-on feature whose tools have settings, Jobs and Appearance. On a feature's tab, each tool's settings are one card.
+_Avoid_: Setup tab, preferences, config page
+
 ### Lark messages
 
 **Owner**:
@@ -77,7 +95,7 @@ A Lark group whose only members are the owner and the personal bot.
 _Avoid_: bot DM, notification channel, my chat
 
 **Send list**:
-The chats the owner has allowed the personal bot to post to. The personal bot posts to a chat on the send list and nowhere else, and with an empty send list it posts nowhere.
+The chats the owner has allowed the personal bot to post to. The personal bot posts to a chat on the send list and nowhere else, and with an empty send list it posts nowhere. The owner keeps it on the Lark tab of the Settings page.
 _Avoid_: allow-list, whitelist, allow-listed chats, targets
 
 **Default chat**:
@@ -125,7 +143,7 @@ The state of a tracked message until the owner resolves it. An ongoing tracked m
 _Avoid_: open, pending (pending is a state of a mention), active
 
 **Resolved**:
-The state of a tracked message the owner closed, with a Done reaction on the personal bot's message about it or on the Tracked tab of the dashboard's Lark messages page. Only the owner resolves one, and it leaves the list 30 days later.
+The state of a tracked message the owner closed, with a Done reaction on the personal bot's message about it or on the dashboard's Lark messages page. Only the owner resolves one, and it leaves the list 30 days later.
 _Avoid_: done, closed, answered (answered is a state of a mention), completed
 
 ### Meegle

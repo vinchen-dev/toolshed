@@ -54,7 +54,7 @@ Limits apply to new and changed code. Touching an oversized legacy file means no
 
 - Line length (110) is enforced by ruff; don't hand-review it. <!-- src: pyproject.toml -->
 - Prefer: Files under 400 lines; split by responsibility when exceeded. <!-- src: user -->
-- Must: No new file over 800 lines, and don't grow existing files past it. `src/shed/ui.py` is exempt, because the design record keeps the dashboard in one file. <!-- src: user -->
+- Must: No new file over 800 lines, and don't grow existing files past it. `src/shed/ui.py` is exempt until the last embedded tool page is ported to the dashboard app; the exemption is reviewed then. <!-- src: user -->
 - Prefer: Functions under 50 lines, nesting at most 3 levels deep. <!-- src: default -->
 - Excluded from limits: test fixtures (`tools/*/fixtures/`), `uv.lock`, data files. <!-- src: default -->
 
@@ -72,7 +72,8 @@ Limits apply to new and changed code. Touching an oversized legacy file means no
 - Must: Add or update tests for every change in behavior. <!-- src: default -->
 - Must: Every bug fix includes a test that fails without the fix. <!-- src: default -->
 - Must: A tool test loads the tool through `shed.registry` (`load_tool`, and `load_tool_module` for its module) and drives `run()` with a stub `ToolContext`. <!-- src: AGENTS.md; code 31/31 tool test files -->
-- Must: Tests run offline: no network, no real home folder, no real credentials, no browser. Replace the tool's seam with `monkeypatch`, use `tmp_path`, and point state at temporary folders with the environment overrides (`SHED_FEATURES_FILE`, `SHED_CRON_FILE`, `SHED_STATE_DIR`, `SHED_SKILLS_DIR`, `SHED_BROWSER_DIR`, `SHED_LARK_SESSION`, `SHED_LARK_SETTINGS`, `SHED_LARK_TRACK_SETTINGS`, `CLAUDE_PROJECTS_DIR`). <!-- src: AGENTS.md; code 91 monkeypatch sites -->
+- Must: Tests run offline: no network, no real home folder, no real credentials, no browser (the dashboard's own browser tests are the one exception, below). Replace the tool's seam with `monkeypatch`, use `tmp_path`, and point state at temporary folders with the environment overrides (`SHED_FEATURES_FILE`, `SHED_CRON_FILE`, `SHED_STATE_DIR`, `SHED_SKILLS_DIR`, `SHED_BROWSER_DIR`, `SHED_LARK_SESSION`, `SHED_LARK_SETTINGS`, `SHED_LARK_TRACK_SETTINGS`, `CLAUDE_PROJECTS_DIR`). <!-- src: AGENTS.md; code 91 monkeypatch sites -->
+- Must: Only the dashboard's tests (`tests/test_app_*.py`) drive a browser: headless Chromium through Python Playwright, against a dashboard on localhost, through the `browser_page` fixture, which fails any request that leaves the machine. Time in the page comes from `page.clock`; waits use Playwright's auto-waiting assertions or events, never a sleep; a missing Chromium fails the test with the command that installs it, never a skip. <!-- src: docs/specs/dashboard-spa.md; code tests/conftest.py -->
 - Must: Tests are deterministic. Time comes from the tool's own seam (a `now` argument or a patched `now_manila`), never the real clock. <!-- src: default; code 5 files patch now_manila -->
 - Must: Host tests pass whatever features this machine has switched on: they point `SHED_FEATURES_FILE` at a temp file (an autouse fixture does it). <!-- src: AGENTS.md -->
 - Prefer: Assert on returned data and rendered text, not on how a helper parsed or classified something. <!-- src: docs/DESIGN.md section 8 -->
@@ -95,7 +96,7 @@ Expected scale: one developer on one Mac. The dashboard is a localhost viewer, n
 - Must: Don't log, return or record secrets or tokens. A tool that returns log lines or other free text cuts or withholds lines that carry credentials. <!-- src: code (log-watch redaction, error-trace withheld lines) -->
 - Must: The research tools never sign in on the user's behalf, never store or type a password, and never use a logged-in profile from a scheduled job. <!-- src: AGENTS.md -->
 - Must: The dashboard binds to localhost only. <!-- src: docs/DESIGN.md section 10 -->
-- Must: A tool page (`page.py`), and any new dashboard route that saves a setting, answers this machine only through `local_request` in `src/shed/ui.py`: a loopback peer, a localhost `Host`, no forwarding header, and the dashboard's own `Origin` on a save. The page and its 403 and 413 answers also forbid framing by another site (`frame=False`), since a click inside a framed page would carry that `Origin`. The run-now and tunnel forms are held to the same check, and the pages that carry them (the job list, each job page, the Tunnels page) forbid framing too. Agent events pass it without requiring an `Origin` (a hook sends none), but refuse one that is not the dashboard's own. The Setup tab shows home-folder paths and how the agents are set up, so it answers this machine only and forbids framing as well, and its button (`POST /setup/run`, which opens Terminal on the setup script) takes the save check, `Origin` included. <!-- src: docs/DESIGN.md section 10 -->
+- Must: Every dashboard address answers the app's entry, which forbids framing (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), since any page can hold an action. The app's data and actions under `/api/ui` (`src/shed/ui_api.py`) answer this machine only through `local_request` in `src/shed/ui.py`: `GET /api/ui/setup` and `GET /api/ui/page/<tool>` take the local check (a loopback peer, a localhost `Host`, no forwarding header) before any data is built, and every `POST /api/ui/...` takes the save check, the dashboard's own `Origin` included, then refuses a body over 64 KiB before parsing it. A new action or local-only page joins the same tables in `ui_api.py`. Agent events pass the local check without requiring an `Origin` (a hook sends none), but refuse one that is not the dashboard's own. <!-- src: docs/DESIGN.md section 10; docs/specs/dashboard-spa.md -->
 - Must: Nothing posts a message to Lark except `lark-send`, and only to a chat on the send list in `~/.config/shed/lark.toml`. Anything else that needs to post a message goes through `lark-send`, and nothing takes a chat id as a destination. <!-- src: docs/DESIGN.md section 18 -->
 
 ## Comments and documentation
@@ -107,7 +108,17 @@ Expected scale: one developer on one Mac. The dashboard is a localhost viewer, n
 - Prefer: A module docstring says what the tool does; functions get a one-line docstring when the name does not say enough. <!-- src: code 223 one-line docstrings against 12 multi-line -->
 - Prefer: A new tool sets its `version` explicitly. <!-- src: code 17/29 tools -->
 
+## The dashboard app (TypeScript)
+
+`web/` holds the React app the dashboard serves: `web/src/pages/` one component per host page, `web/src/kit/` the pieces pages share, `web/src/api.ts` the types of the `/api/ui` answers. `pnpm build` is the authority for lint, format and types (Biome with `biome.json`, strict `tsc` with `tsconfig.json`) and writes `src/shed/static/app/`. <!-- src: package.json, tsconfig.json, biome.json -->
+
+- Must: Change `web/src/api.ts` in the same change as the `/api/ui` answer it mirrors in `src/shed/ui_api.py` or `src/shed/ui_data.py`. <!-- src: code -->
+- Must: Text from the server is rendered as React text. HTML the server built and escaped (an embedded page, a tool page's heading) reaches the page only in `Embedded.tsx`, and each `dangerouslySetInnerHTML` carries a `biome-ignore` that says so. <!-- src: code (Embedded.tsx only) -->
+- Must: Nothing is loaded from the network: no CDN and no remote font (`tests/test_app_build.py` and the browser tests check it). <!-- src: docs/DESIGN.md section 10 -->
+- Prefer: Component files in PascalCase (`Layout.tsx`, `pages/Jobs.tsx`), other modules in camelCase (`actions.ts`, `time.ts`). <!-- src: code 18/18 files -->
+- Prefer: Pages use the class names in `web/src/styles.css`, which moved over verbatim from the server; visual changes go through Impeccable and the root `DESIGN.md`, not into components. <!-- src: docs/specs/dashboard-spa.md -->
+
 ## Repo decisions
 
-- File limits are 400 lines preferred and 800 required, with `src/shed/ui.py` exempt. (decided 2026-11-23) <!-- src: user -->
-- Protected paths are `uv.lock`, the root `DESIGN.md` and `src/shed/static/inter.woff2`; AGENTS.md lists them with the reason for each. (decided 2026-11-23) <!-- src: user -->
+- File limits are 400 lines preferred and 800 required, with `src/shed/ui.py` exempt until the last embedded tool page is ported. (decided 2026-11-23; reason updated 2026-12-17) <!-- src: user -->
+- Protected paths are `uv.lock`, the root `DESIGN.md`, `src/shed/static/inter.woff2`, `src/shed/static/app/` and `pnpm-lock.yaml`; AGENTS.md lists them with the reason for each. (decided 2026-11-23; the last two added 2026-12-17) <!-- src: user -->

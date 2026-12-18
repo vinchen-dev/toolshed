@@ -9,12 +9,13 @@ Design decisions and their reasons: `docs/DESIGN.md`. Usage and conventions: `RE
 - test-one: `uv run pytest <file>`
 - lint: `uv run ruff check .`
 - typecheck: `uv run pyright`
-- build: none
+- build: `pnpm build`
 - e2e: none
 - format: `uv run ruff format .`
 - format-one: `uv run ruff format <file>`
 
-- `uv run pytest` tests, `uv run pyright` types, `uv run ruff check . && uv run ruff format .` lint/format. All three must pass before staging.
+- `uv run pytest` tests, `uv run pyright` types, `uv run ruff check . && uv run ruff format .` lint/format. All three must pass before staging, and `pnpm build` too when `web/` changed: stage its output in `src/shed/static/app/` with the source (`tests/test_app_build.py` fails on a stale build).
+- `pnpm dev` serves the dashboard app with live reload against the dashboard on port 8765. Node and `pnpm install` are needed only to change the app; the built files are committed, so `shed update` and `shed start` need no Node.
 - `uv run shed <args>` runs the CLI from this folder (`shed` once installed with `uv tool install --editable .`).
 - `uv run shed new <feature>/<kebab-name>` scaffolds `tools/<feature>/<name>/` from `tools/_template/` inside an existing feature. Every tool sits in one of ten flat feature folders (`git`, `dev`, `database`, `research`, `vault`, `agents`, `sls`, `lark`, `meegle`, `autorunner`), each with a `feature.toml` (title, description, `starter`, `needs`); a feature is what `shed mcp --group` serves (the CLI and JSON still call it a group), and a tool name must be unique across the tree.
 - `uv add <package>` adds a dependency; commit `uv.lock`.
@@ -73,6 +74,8 @@ Design decisions and their reasons: `docs/DESIGN.md`. Usage and conventions: `RE
 - `uv.lock` — written by uv; change dependencies with `uv add` or `uv lock`, never by hand.
 - `DESIGN.md` (repo root) — the dashboard's visual system, written by Impeccable; regenerate it there instead of editing it. `docs/DESIGN.md` is the hand-kept engineering record and is not protected.
 - `src/shed/static/inter.woff2` — the binary font the dashboard serves.
+- `src/shed/static/app/` — the dashboard app, written by `pnpm build`; change `web/` and rebuild, never edit it by hand.
+- `pnpm-lock.yaml` — written by pnpm; change dependencies with `pnpm add`, never by hand.
 
 ## Standards
 

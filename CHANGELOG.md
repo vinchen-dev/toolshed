@@ -6,8 +6,38 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-18
+
 ### Changed
 
+- The dashboard has a Settings page (`/settings`, linked at the foot of the sidebar) that holds this machine's
+  setup and every setting, a tab each: This machine (the old Setup tab; `/setup` still opens it), Features, a
+  tab per switched-on feature whose tools have settings (Lark, Meegle), Jobs (every scheduled job with its
+  interval, arguments and state, read-only) and Appearance (Follow the Mac, Light or Dark). The status box
+  warns about this machine on every tab. A tool adds its settings as a card there with a `settings_page.py`
+  beside its `tool.py`. The setup and uninstall scripts end by pointing to the This machine and Features tabs.
+  Changing tab keeps the heading, the status box and the tabs on screen and swaps only the tab's content.
+- The dashboard shows pulsing grey bars while a page or a Settings tab loads (only when it takes longer than
+  150 ms), and the page fades in when it arrives; with reduced motion the bars stay still and nothing fades.
+- `lark-send`: the send list is a card on the Lark tab of Settings instead of a tab of Lark messages. A refused
+  send and the tool's description name that tab.
+- `lark-track`: Lark messages is now its own page (`/page/lark-track`), the tracked list with Resolve and Reopen
+  and how to track a message from Lark, without tabs. The daily list's hours and days moved to the Lark tab of
+  Settings. The daily list, "Already tracked" and the other posts that named the Tracked tab now say "the
+  dashboard's Lark messages page".
+- `meegle-todo`: the switches, the reminder time, the untouched threshold, the weekly report and the spaces
+  moved from its page to the Meegle tab of Settings. The page keeps the to-do, the weekly report's status and
+  Check now, and its send list link opens the Lark tab of Settings.
+- The dashboard is a single-page app (React, Vite and TypeScript, served by the same `shed ui`): moving
+  between pages, a view's selectors and saving no longer reload the page, and a refresh keeps a half-typed
+  field, open folds and the scroll position. Addresses and the documented `/api/*` are unchanged;
+  the app's own data and actions are under `/api/ui`. Tool views and tool pages are embedded for now.
+- The dashboard has a new look, built on shadcn/ui: a sidebar with an icon per page, a header with the trail
+  and the refresh time, and a status box under each heading (above a tool view or a tool page without tabs,
+  which write their own). The Jobs page opens with four summary cards and shows one table with a strip of
+  each job's last 24 runs; at phone width the sidebar opens from a menu button. Tool views and tool pages
+  keep their look. A `view.py` or `page.py` may set `ICON` to name its sidebar icon. The theme button
+  switches the look on every press and follows the Mac again when it lands on the Mac's own look.
 - `lark-track`: private messages are one tracked item per person, keyed by the 1:1 chat. A later alert from
   the same person moves that item to the new messages instead of adding another, and reopens it when you
   had resolved it; a Done reaction on the newest alert is the one that resolves it.
