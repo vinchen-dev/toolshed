@@ -14,29 +14,29 @@ These standards define what good code looks like in this repo. They are used whe
 
 ## Naming
 
-- Must: A tool's folder and its `name` are the same kebab-case string (`tools/dev/log-watch/` holds `log-watch`). Python modules, functions and variables are snake_case, classes PascalCase, module constants UPPER_CASE. <!-- src: code 29/29 tools, 978/978 functions, 228/228 classes -->
-- Must: `Input` fields and JSON result keys are snake_case. <!-- src: code 231/231 fields -->
+- Must: A tool's folder and its `name` are the same kebab-case string (`tools/dev/log-watch/` holds `log-watch`). Python modules, functions and variables are snake_case, classes PascalCase, module constants UPPER_CASE. <!-- src: code 51/51 tools, 3592/3595 functions (the 3 are http.server's do_GET and do_POST), 431/431 classes -->
+- Must: `Input` fields and JSON result keys are snake_case. <!-- src: code 364/364 fields -->
 - Prefer: Boolean inputs are bare flag names (`dry_run`, `strict`, `headed`), because each becomes a CLI flag. <!-- src: code 40/40 boolean fields -->
 - Prefer: Names that describe intent over names that describe implementation. Avoid abbreviations except widely known ones (id, url, http, db). <!-- src: default -->
 - Must: Use the project's terms consistently (tool, feature, group, skill, job, run record, view, seam; a feature is what the CLI and JSON call a group); don't introduce synonyms for existing concepts. <!-- src: docs/DESIGN.md -->
 
 ## File and folder structure
 
-`src/shed/` is the host (CLI, MCP server, registry, scheduler, dashboard) and `src/shed/lib/` its small shared library. `tools/<feature>/<name>/` holds one tool per folder, inside one of the feature folders (each with a `feature.toml`): `tool.py`, `test_tool.py`, an optional `view.py`, and that tool's helpers and fixtures. `skills/<feature>/<name>/SKILL.md` holds prose skills, `tests/` the host tests, `docs/` the design record and specs. <!-- src: AGENTS.md -->
+`src/shed/` is the host (CLI, MCP server, registry, scheduler, dashboard) and `src/shed/lib/` its small shared library. `tools/<feature>/<name>/` holds one tool per folder, inside one of the feature folders (each with a `feature.toml`): `tool.py`, `test_tool.py`, the optional dashboard modules (`view.py`, `page.py`, `settings_page.py`, `setup.py`), and that tool's helpers and fixtures. `skills/<feature>/<name>/SKILL.md` holds prose skills, `tests/` the host tests, `docs/` the design record and specs. <!-- src: AGENTS.md -->
 
 - Must: Put new code where similar code already lives. Don't create new top-level folders or new structural patterns without a reason stated in the plan. <!-- src: default -->
 - Must: Host code names no feature; the starter set and the needs live in each feature's `feature.toml`. A tool imports only tools in its own feature or in a feature its `feature.toml` needs (`tests/test_tree.py` checks this). <!-- src: AGENTS.md -->
 - Must: Code only one tool needs stays in that tool's folder. A helper moves into `src/shed/lib/` only once a second tool needs it. A helper that only the tools of one feature share, and that knows that feature's service, stays in the feature beside the tool that owns it and is loaded through the registry (the Lark client beside `lark-approval`; the sign-in, the owner-only record and the plain-text renderer beside `lark-login`). A tool in a feature whose `feature.toml` needs another feature may load that feature's helpers through the registry too (meegle-todo loads the record store, the TOML writer and the batching from lark); only a helper that belongs to no feature moves into `src/shed/lib/`. <!-- src: docs/DESIGN.md sections 6 and 21 -->
 - Must: Reach another tool's module through `shed.registry` (`load_tool`, `load_tool_module`), not by file path. <!-- src: docs/DESIGN.md section 11 -->
-- Must: Tests live beside what they test: `tools/<feature>/<name>/test_tool.py` (and `test_view.py`) for a tool, `tests/test_<module>.py` for the host. Every tool folder has a `test_tool.py`. <!-- src: code 29/29 tools -->
+- Must: Tests live beside what they test: `tools/<feature>/<name>/test_<module>.py` for a tool's module (`test_tool.py`, `test_view.py`, `test_page.py`, `test_settings_page.py`, `test_setup.py`), `tests/test_<module>.py` for the host. Every tool folder has a `test_tool.py`. <!-- src: code 51/51 tools; 9/9 view, page, settings_page and setup modules -->
 - Must: A skill holds prose only: no code and no copy of a tool's output format. <!-- src: AGENTS.md -->
 - Prefer: One main concept per file. Split a file when it serves unrelated concerns. <!-- src: default -->
 
 ## Code design
 
-- Must: A tool is one `TOOL = Tool(...)`. Its `run(params, ctx)` returns data (a pydantic model) and never prints; progress goes through `ctx.log()`. <!-- src: AGENTS.md; code 29/29 tools, 0 print calls -->
-- Must: Every `Input` field has a `description`, and its type is one of str, int, float, bool, Literal of str, str Enum, lists of those, optionally `| None`. <!-- src: AGENTS.md; code 231/231 fields -->
-- Must: Run external commands with `sh()` from `shed` (a program plus an argument list), never `subprocess` directly and never a shell string. A process that must outlive the run that starts it is started with `spawn_detached` from `shed.lib.shell`, which takes an argument list too. <!-- src: AGENTS.md; code 26 sh() calls, 0 direct subprocess calls in tools -->
+- Must: A tool is one `TOOL = Tool(...)`. Its `run(params, ctx)` returns data (a pydantic model) and never prints; progress goes through `ctx.log()`. <!-- src: AGENTS.md; code 51/51 tools, 0 print calls -->
+- Must: Every `Input` field has a `description`, and its type is one of str, int, float, bool, Literal of str, str Enum, lists of those, optionally `| None`. <!-- src: AGENTS.md; code 364/364 fields -->
+- Must: Run external commands with `sh()` from `shed` (a program plus an argument list), never `subprocess` directly and never a shell string. A process that must outlive the run that starts it is started with `spawn_detached` from `shed.lib.shell`, which takes an argument list too. <!-- src: AGENTS.md; code 33 sh() calls, 0 direct subprocess calls in tools -->
 - Must: Read credentials with `require_env` or `load_env_file` from `shed.lib.env`. Direct `os.environ` reads are for optional, non-secret overrides only (paths, endpoints, switches). <!-- src: code 9 tool files use the helpers; the 9 direct reads are all non-secret -->
 - Must: Import heavy SDKs inside `run()` behind a seam (a `make_client` function or a module-level `transport`, `driver` or `probe` object), never at a tool module's top level. <!-- src: AGENTS.md -->
 - Must: Resolve relative paths against `ctx.cwd`. <!-- src: AGENTS.md -->
@@ -54,14 +54,14 @@ Limits apply to new and changed code. Touching an oversized legacy file means no
 
 - Line length (110) is enforced by ruff; don't hand-review it. <!-- src: pyproject.toml -->
 - Prefer: Files under 400 lines; split by responsibility when exceeded. <!-- src: user -->
-- Must: No new file over 800 lines, and don't grow existing files past it. `src/shed/ui.py` is exempt until the last embedded tool page is ported to the dashboard app; the exemption is reviewed then. <!-- src: user -->
+- Must: No new file over 800 lines, test files included, and don't grow existing files past it. The three test files already over it are split by topic the next time each changes (see Repo decisions). <!-- src: user -->
 - Prefer: Functions under 50 lines, nesting at most 3 levels deep. <!-- src: default -->
 - Excluded from limits: test fixtures (`tools/*/fixtures/`), `uv.lock`, data files. <!-- src: default -->
 
 ## Error handling
 
-- Must: Raise `ToolError` for expected failures, with a message that says what went wrong and what to do next. <!-- src: AGENTS.md; code 122 of 163 raises in tools -->
-- Must: Never swallow errors silently. `except Exception` appears only at an isolation boundary (one source of a multi-source tool, the CLI, the MCP server, the scheduler), with the failure recorded or reported. <!-- src: code 7 sites, 0 bare except -->
+- Must: Raise `ToolError` for expected failures, with a message that says what went wrong and what to do next. <!-- src: AGENTS.md; code 220 of 391 raises in tools -->
+- Must: Never swallow errors silently. `except Exception` appears only at an isolation boundary (one source of a multi-source tool, the CLI, the MCP server, the scheduler, one tool's section of a dashboard page), with the failure recorded or reported, or around a step whose error it cleans up after or rewords and raises again. <!-- src: code 12 sites: 9 boundaries, 3 that re-raise; 0 bare except -->
 - Must: Validate input at system boundaries: tool inputs through the pydantic `Input` model, and files, environment values and external responses before use. <!-- src: default -->
 - Must: Handle the failure paths of I/O (network, subprocess, filesystem), not only the success path. <!-- src: default -->
 - Prefer: A tool that spans several sources reports a result per source (ok, note, items) instead of failing the whole run, with a strict flag to restore fail-fast. <!-- src: docs/DESIGN.md section 11 -->
@@ -71,8 +71,8 @@ Limits apply to new and changed code. Touching an oversized legacy file means no
 
 - Must: Add or update tests for every change in behavior. <!-- src: default -->
 - Must: Every bug fix includes a test that fails without the fix. <!-- src: default -->
-- Must: A tool test loads the tool through `shed.registry` (`load_tool`, and `load_tool_module` for its module) and drives `run()` with a stub `ToolContext`. <!-- src: AGENTS.md; code 31/31 tool test files -->
-- Must: Tests run offline: no network, no real home folder, no real credentials, no browser (the dashboard's own browser tests are the one exception, below). Replace the tool's seam with `monkeypatch`, use `tmp_path`, and point state at temporary folders with the environment overrides (`SHED_FEATURES_FILE`, `SHED_CRON_FILE`, `SHED_STATE_DIR`, `SHED_SKILLS_DIR`, `SHED_BROWSER_DIR`, `SHED_LARK_SESSION`, `SHED_LARK_SETTINGS`, `SHED_LARK_TRACK_SETTINGS`, `CLAUDE_PROJECTS_DIR`). <!-- src: AGENTS.md; code 91 monkeypatch sites -->
+- Must: A tool test loads the tool through `shed.registry` (`load_tool`, and `load_tool_module` for its module) and drives `run()` with a stub `ToolContext`. <!-- src: AGENTS.md; code 51/51 tool test files -->
+- Must: Tests run offline: no network, no real home folder, no real credentials, no browser (the dashboard's own browser tests are the one exception, below). Replace the tool's seam with `monkeypatch`, use `tmp_path`, and point state at temporary folders with the environment overrides (`SHED_FEATURES_FILE`, `SHED_CRON_FILE`, `SHED_STATE_DIR`, `SHED_SKILLS_DIR`, `SHED_BROWSER_DIR`, `SHED_LARK_SESSION`, `SHED_LARK_SETTINGS`, `SHED_LARK_TRACK_SETTINGS`, `SHED_MEEGLE_SETTINGS`, `SHED_VAULT_DIR`, `CLAUDE_PROJECTS_DIR`). <!-- src: AGENTS.md; code 91 monkeypatch sites -->
 - Must: Only the dashboard's tests (`tests/test_app_*.py`) drive a browser: headless Chromium through Python Playwright, against a dashboard on localhost, through the `browser_page` fixture, which fails any request that leaves the machine. Time in the page comes from `page.clock`; waits use Playwright's auto-waiting assertions or events, never a sleep; a missing Chromium fails the test with the command that installs it, never a skip. <!-- src: docs/specs/dashboard-spa.md; code tests/conftest.py -->
 - Must: Tests are deterministic. Time comes from the tool's own seam (a `now` argument or a patched `now_manila`), never the real clock. <!-- src: default; code 5 files patch now_manila -->
 - Must: Host tests pass whatever features this machine has switched on: they point `SHED_FEATURES_FILE` at a temp file (an autouse fixture does it). <!-- src: AGENTS.md -->
@@ -105,20 +105,21 @@ Expected scale: one developer on one Mac. The dashboard is a localhost viewer, n
 - Must: A change to a tool's inputs or result shape bumps that tool's `version` and adds a line under `## [Unreleased]` in `CHANGELOG.md`. Every user-visible change is listed there. <!-- src: AGENTS.md -->
 - Must: Changing a convention updates `docs/DESIGN.md` and `tools/_template/` in the same change. <!-- src: AGENTS.md -->
 - Must: Update `README.md` when a change affects how something is used or configured, including the feature table when a tool is added or moved. <!-- src: default -->
-- Prefer: A module docstring says what the tool does; functions get a one-line docstring when the name does not say enough. <!-- src: code 223 one-line docstrings against 12 multi-line -->
-- Prefer: A new tool sets its `version` explicitly. <!-- src: code 17/29 tools -->
+- Prefer: A module docstring says what the tool does; functions get a one-line docstring when the name does not say enough. <!-- src: code 950 one-line docstrings against 229 multi-line in src/shed and tools -->
+- Prefer: A new tool sets its `version` explicitly. <!-- src: code 43/51 tools -->
 
 ## The dashboard app (TypeScript)
 
-`web/` holds the React app the dashboard serves: `web/src/pages/` one component per host page, `web/src/kit/` the pieces pages share, `web/src/api.ts` the types of the `/api/ui` answers. `pnpm build` is the authority for lint, format and types (Biome with `biome.json`, strict `tsc` with `tsconfig.json`) and writes `src/shed/static/app/`. <!-- src: package.json, tsconfig.json, biome.json -->
+`web/` holds the React app the dashboard serves: `web/src/pages/` one component per host page, `web/src/kit/` the pieces pages share, `web/src/components/ui/` the shadcn/ui components (with `web/src/lib/utils.ts` and `web/src/hooks/`), `web/src/api.ts` the types of the `/api/ui` answers and the helpers that fetch them, `web/src/app.css` Tailwind and the theme tokens, and `web/src/embedded.css` the old stylesheet, applied only inside the embedded tool views and pages. `pnpm build` is the authority for lint, format and types (Biome with `biome.json`, strict `tsc` with `tsconfig.json`) and writes `src/shed/static/app/`. <!-- src: package.json, tsconfig.json, biome.json, components.json; docs/DESIGN.md section 10 -->
 
 - Must: Change `web/src/api.ts` in the same change as the `/api/ui` answer it mirrors in `src/shed/ui_api.py`, `src/shed/ui_data.py`, `src/shed/ui_settings.py` or `src/shed/ui_actions.py`. <!-- src: code -->
 - Must: Text from the server is rendered as React text. HTML the server built and escaped (an embedded page, a tool page's heading) reaches the page only in `Embedded.tsx`, and each `dangerouslySetInnerHTML` carries a `biome-ignore` that says so. <!-- src: code (Embedded.tsx only) -->
 - Must: Nothing is loaded from the network: no CDN and no remote font (`tests/test_app_build.py` and the browser tests check it). <!-- src: docs/DESIGN.md section 10 -->
-- Prefer: Component files in PascalCase (`Layout.tsx`, `pages/Jobs.tsx`), other modules in camelCase (`actions.ts`, `time.ts`). <!-- src: code 18/18 files -->
-- Prefer: Pages use the class names in `web/src/styles.css`, which moved over verbatim from the server; visual changes go through Impeccable and the root `DESIGN.md`, not into components. <!-- src: docs/specs/dashboard-spa.md -->
+- Prefer: Component files in PascalCase (`Layout.tsx`, `pages/Jobs.tsx`), other modules in camelCase (`actions.ts`, `time.ts`). The shadcn/ui files in `web/src/components/ui/` and `web/src/hooks/` keep the kebab-case names the shadcn CLI gives them. <!-- src: code 24/24 hand-written files, 17/17 shadcn files; components.json -->
+- Must: New drawn UI adds no global CSS: it uses the components in `web/src/components/ui/`, Tailwind utilities and the theme tokens in `web/src/app.css`. `web/src/embedded.css` changes only to keep the embedded tool views and pages working until they are ported. <!-- src: docs/specs/dashboard-restyle.md; docs/DESIGN.md section 10 -->
+- Prefer: A new component comes from `pnpm exec shadcn add <component>`, which writes it into `web/src/components/ui/`, rather than being written by hand. <!-- src: docs/specs/dashboard-restyle.md; README.md -->
 
 ## Repo decisions
 
-- File limits are 400 lines preferred and 800 required, with `src/shed/ui.py` exempt until the last embedded tool page is ported. (decided 2026-11-23; reason updated 2026-12-17) <!-- src: user -->
+- File limits are 400 lines preferred and 800 required, test files included. The `src/shed/ui.py` exemption ended when the file was down to 702 lines. `tests/test_ui.py` (853), `tools/lark/lark-inbox/test_summary.py` (831) and `tools/sls/proposal-logs/test_tool.py` (825) are over 800 and are split by topic the next time each changes. (decided 2026-11-23; exemption dropped and test files confirmed 2026-12-21) <!-- src: user -->
 - Protected paths are `uv.lock`, the root `DESIGN.md`, `src/shed/static/inter.woff2`, `src/shed/static/app/` and `pnpm-lock.yaml`; AGENTS.md lists them with the reason for each. (decided 2026-11-23; the last two added 2026-12-17) <!-- src: user -->
