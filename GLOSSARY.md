@@ -115,7 +115,7 @@ A message the personal bot posts to the default chat because the owner was menti
 _Avoid_: mention notification, ping, digest (a digest repeats and lists the pending mentions)
 
 **Request**:
-A message the owner posts in the default chat that mentions the personal bot, asking for an investigation. A mention of the owner that needs looking into is handed over by the mention alerts and investigated the same way; it is still called a mention. A request whose words begin with "track" is a track request instead.
+A message the owner posts in the default chat that mentions the personal bot, asking for an investigation. A mention that asks the owner to look into something is handed over by the mention alerts and investigated the same way; it is still called a mention. A request whose words begin with "track" is a track request instead.
 _Avoid_: command, prompt, task, ask
 
 **Material**:

@@ -6,6 +6,25 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-21
+
+### Changed
+
+- `lark-inbox`: a mention alert carries a suggested reply only when the messages ask the owner something or
+  ask them to look into something, and starts an investigation only when they ask for one. The summary
+  session says which (an `ASKED:` line in its answer, in any language), and the tool keeps or drops the reply
+  and the investigation by it; an answer without it gets the summary alone. A bot's message gets a summary,
+  and its logs when `--logs` is on, but never a reply or an investigation. The `--reply` and
+  `--investigate` descriptions say so.
+
+### Fixed
+
+- `lark-inbox`, `lark-track`: one person's private messages are one tracked item again. An alert that went
+  through a summary lost its private flag, so it was saved as a mention ("Mention in Private chat"), a new
+  message in the chat alerted again while the first waited for an answer, and each alert added a tracked
+  item. Entries saved that way are read as private again, and `lark-track` folds the extra items into one
+  per person, with a note on the run that does it.
+
 ## [0.14.0] - 2026-12-18
 
 ### Changed
