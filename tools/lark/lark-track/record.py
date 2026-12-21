@@ -3,7 +3,7 @@ and how far the job has read. One owner-only JSON file under the shed's state fo
 every save.
 
 It holds ids, times, names, links and the owner's own notes, never text written by anyone else. An ongoing
-tracked message never leaves it; a resolved one leaves 30 days after it was resolved.
+tracked message never leaves it; a resolved one leaves 7 days after it was resolved.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from shed.registry import load_tool_module
 
 DAY_S = 86_400
-RESOLVED_KEPT_S = 30 * DAY_S
+RESOLVED_KEPT_S = 7 * DAY_S
 CANDIDATE_KEPT_S = 7 * DAY_S
 SEEN_KEPT_S = 8 * DAY_S
 """Longer than lark-inbox keeps a mention, so a mention it still holds is never taken twice."""

@@ -83,7 +83,7 @@ def _facts(items: dict[str, records.Item], record: records.Record, config: Setti
     last = _when(record.worked_at, today) if record.worked_at else "none yet"
     facts = [
         ("Ongoing", f'{len(ongoing)} <span class="muted">({by_kind})</span>'),
-        ("Resolved in 30 days", str(len(items) - len(ongoing))),
+        ("Resolved in 7 days", str(len(items) - len(ongoing))),
         ("Last run", esc(last.removeprefix("today "))),
     ]
     upcoming = _next_list(config, at)
@@ -137,9 +137,9 @@ def _resolved(items: dict[str, records.Item], at: int) -> str:
     ones = sorted(
         ((one.resolved_at, key) for key, one in items.items() if one.state == "resolved"), reverse=True
     )
-    heading = '<h2>Resolved in the last 30 days <small class="muted">newest first</small></h2>'
+    heading = '<h2>Resolved in the last 7 days <small class="muted">newest first</small></h2>'
     if not ones:
-        return heading + '<div class="empty"><p>Nothing was resolved in the last 30 days.</p></div>'
+        return heading + '<div class="empty"><p>Nothing was resolved in the last 7 days.</p></div>'
     today = datetime.fromtimestamp(at, MANILA)
     head = (
         "<tr><th>Resolved</th><th>Kind</th><th>Group</th><th>Who</th><th>About</th><th>How</th><th>Link</th>"

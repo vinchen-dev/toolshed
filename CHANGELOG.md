@@ -6,6 +6,12 @@ in its `TOOL` definition; bump it here when its inputs or result shape change.
 
 ## [Unreleased]
 
+### Changed
+
+- `lark-track` 0.3.0: a resolved message leaves the list 7 days after it was resolved, instead of 30. The
+  Lark messages page shows "Resolved in the last 7 days", and the result's `resolved_30d` is now
+  `resolved_7d`.
+
 ## [0.14.1] - 2026-12-21
 
 ### Changed

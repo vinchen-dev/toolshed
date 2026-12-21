@@ -42,7 +42,7 @@ def test_an_alerted_mention_becomes_one_ongoing_mention_with_where_who_when_its_
     }
     assert result.tracked == ["om_a"]
     assert shown.splitlines()[:3] == [
-        "1 ongoing (1 mention, 0 private, 0 threads, 0 added), 0 resolved in 30 days",
+        "1 ongoing (1 mention, 0 private, 0 threads, 0 added), 0 resolved in 7 days",
         "This run tracked 1 and resolved 0; posted no daily list (not a list day)",
         "2025-12-06 13:46  mention  Ops  Colleague  mentioned you  " + OPS_LINK + "&position=42",
     ]
@@ -69,8 +69,7 @@ def test_an_alerted_run_of_private_messages_is_tracked_as_private_with_its_alert
     )
     assert (result.tracked, result.direct, result.mentions) == (["oc_dm"], 1, 0)
     assert (
-        shown.splitlines()[0]
-        == "1 ongoing (0 mentions, 1 private, 0 threads, 0 added), 0 resolved in 30 days"
+        shown.splitlines()[0] == "1 ongoing (0 mentions, 1 private, 0 threads, 0 added), 0 resolved in 7 days"
     )
 
 

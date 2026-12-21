@@ -82,7 +82,7 @@ class Tracked(BaseModel):
     """Ongoing runs of private messages sent to the owner."""
     threads: int
     added: int
-    resolved_30d: int
+    resolved_7d: int
     items: list[Entry]
     worked: bool = False
     """Whether this run kept the list (--work)."""
@@ -126,7 +126,7 @@ def listed(record: records.Record, limit: int, at: int) -> Tracked:
         direct=kinds.count("direct"),
         threads=kinds.count("thread"),
         added=kinds.count("added"),
-        resolved_30d=len(resolved),
+        resolved_7d=len(resolved),
         items=[_entry(key, kept[key]) for key in order[:limit]],
     )
 
@@ -229,7 +229,7 @@ def render(tracked: Tracked) -> str:
     lines = [
         f"{tracked.ongoing} ongoing ({_counted(tracked.mentions, 'mention')}, {tracked.direct} private, "
         f"{_counted(tracked.threads, 'thread')}, {tracked.added} added), "
-        f"{tracked.resolved_30d} resolved in 30 days"
+        f"{tracked.resolved_7d} resolved in 7 days"
     ]
     if tracked.worked:
         daily = "posted the daily list" if tracked.listed else f"posted no daily list ({tracked.why_not})"
@@ -256,5 +256,5 @@ TOOL = Tool(
     run=run,
     render=render,
     examples=("shed lark-track", "shed lark-track --limit 10 --json"),
-    version="0.2.0",
+    version="0.3.0",
 )

@@ -143,7 +143,7 @@ The state of a tracked message until the owner resolves it. An ongoing tracked m
 _Avoid_: open, pending (pending is a state of a mention), active
 
 **Resolved**:
-The state of a tracked message the owner closed, with a Done reaction on the personal bot's message about it or on the dashboard's Lark messages page. Only the owner resolves one, and it leaves the list 30 days later.
+The state of a tracked message the owner closed, with a Done reaction on the personal bot's message about it or on the dashboard's Lark messages page. Only the owner resolves one, and it leaves the list 7 days later.
 _Avoid_: done, closed, answered (answered is a state of a mention), completed
 
 ### Meegle

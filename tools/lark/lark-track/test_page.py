@@ -119,7 +119,7 @@ def test_the_page_lists_ongoing_oldest_first_and_resolved_newest_first_with_a_bu
         "12 days | Added |  |  | settlement report · 3 forwarded messages | Open in Lark | Resolve",
         "3 days | Mention | Ops | Colleague | mentioned you | Open in Lark | Resolve",
     ]
-    assert table(shown, "Resolved in the last 30 days") == [
+    assert table(shown, "Resolved in the last 7 days") == [
         "Resolved | Kind | Group | Who | About | How | Link | ",
         "today 08:41 | Thread | Team Alpha | a bot | posted after you | Done reaction | Open in Lark "
         "| Reopen",
@@ -151,7 +151,7 @@ def test_the_head_counts_by_kind_and_shows_the_last_run_the_next_list_and_the_si
     shown = re.sub(r"<[^>]+>", " ", page.page({}))
     words = " ".join(html.unescape(shown).split())
     assert "Ongoing 2 (1 mention, 0 private, 0 threads, 1 added)" in words
-    assert "Resolved in 30 days 2" in words
+    assert "Resolved in 7 days 2" in words
     assert "Last run 09:55" in words
     assert "Next list 17:00" in words
     assert "Lark sign-in live" in words
@@ -173,7 +173,7 @@ def test_an_empty_list_says_so_in_each_table(view: Any) -> None:
     records.save(records.Record(began=MONDAY_10 - DAY, worked_at=MONDAY_10 - MINUTE))
     shown = page.page({})
     assert "Nothing is ongoing." in shown
-    assert "Nothing was resolved in the last 30 days." in shown
+    assert "Nothing was resolved in the last 7 days." in shown
 
 
 def test_resolve_and_reopen_flip_the_state_and_say_so(view: Any) -> None:
