@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib
 import shutil
 import time
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -49,8 +50,9 @@ class Input(BaseModel):
     model: str | None = Field(None, description="The model that writes the summaries (default haiku)")
     reply: bool = Field(
         False,
-        description="With --summary: also draft the reply you could send, shown in a section of its own. It "
-        "is written by the rules of the dev-reply skill when that skill is installed",
+        description="With --summary: also draft the reply you could send to a message that asks you "
+        "something or asks you to look into something, shown in a section of its own. It is written by the "
+        "rules of the dev-reply skill when that skill is installed",
     )
     logs: bool = Field(
         False,
@@ -59,9 +61,10 @@ class Input(BaseModel):
     )
     investigate: bool = Field(
         False,
-        description="With --summary: a mention that can only be answered by looking into code, logs or "
-        "data is handed to the personal bot's investigations (lark-requests), whose findings and a reply "
-        "based on them are posted when it ends; the alert says one has started",
+        description="With --summary: a message that asks you to look into, check, investigate, debug or find "
+        "out something, and that the messages and any logs read do not settle, is handed to the personal "
+        "bot's investigations (lark-requests), whose findings and a reply based on them are posted when it "
+        "ends; the alert says one has started",
     )
     card: bool = Field(
         False,
@@ -150,18 +153,17 @@ def _left_out(message: reading.Message, owner_id: str, since: int, chat: str | N
     return "older than seven days" if message.at < since else ""
 
 
+_SHARED = tuple(name for name in records.Entry.model_fields if name in {f.name for f in fields(Found)})
+"""What an alert and its saved entry both hold, copied whole each way so neither drops a field."""
+
+
 def _entry(found: Found, state: records.State, at_now: int) -> records.Entry:
-    return records.Entry(
-        found_at=at_now,
-        state=state,
-        at=found.at,
-        chat_id=found.chat_id,
-        group=found.group,
-        sender=found.sender,
-        in_thread=found.in_thread,
-        position=found.position,
-        direct=found.direct,
-    )
+    return records.Entry(found_at=at_now, state=state, **{name: getattr(found, name) for name in _SHARED})
+
+
+def _found(message_id: str, entry: records.Entry, **written: Any) -> Found:
+    """The alert a saved entry stands for, with what its session wrote."""
+    return Found(message_id=message_id, **{name: getattr(entry, name) for name in _SHARED}, **written)
 
 
 def _mention(message_id: str, described: Found | records.Entry, announced: bool) -> Mention:
@@ -285,6 +287,7 @@ class _Check:
                 in_thread=message.in_thread,
                 snippet=snippet(message.kind, message.content, message.mentioned, **shown),
                 position=reader.place(message),
+                from_bot=message.from_bot,
             )
             if chat and message.chat_id == chat and message.sender_id != self.owner_id:
                 self.record.entries[message_id] = _entry(found, "listed", self.at_now)
@@ -361,9 +364,10 @@ class _Check:
                 before = [(names.sender(one), one) for one in reader.before(messages[0], summaries.BEFORE)]
             except reading.Refused:
                 before = []
+            given = replace(extras, reply=False, rules="", investigate=False) if found.from_bot else extras
             try:
-                request = summaries.request_file(found, messages, before, extras)
-                pid = summaries.start(runner, found, request, self.params.model, extras)
+                request = summaries.request_file(found, messages, before, given)
+                pid = summaries.start(runner, found, request, self.params.model, given)
             except ToolError as exc:
                 self.notes.append(f"No summary for {found.message_id} ({exc})")
                 continue
@@ -405,7 +409,7 @@ class _Check:
         )
 
     def _investigate(self, message_id: str, entry: records.Entry, wrote: summaries.Written) -> str:
-        """Hand a mention that needs looking into to the personal bot's queue; what is to be found out."""
+        """Hand a mention that asks to be looked into to the personal bot's queue; what is to be found out."""
         if not (self.params.investigate and wrote.investigate):
             return ""
         rules = summaries.reply_rules()
@@ -434,18 +438,14 @@ class _Check:
                 wrote = summaries.Written(why=f"it took longer than {summaries.LIMIT_S // 60} minutes")
             else:
                 wrote = summaries.collect(message_id)
+            wrote = replace(wrote, reply="", investigate="") if entry.from_bot else wrote
             if wrote.why:
                 self.notes.append(f"No summary for {message_id} ({wrote.why})")
             self.found.append(
-                Found(
-                    message_id=message_id,
-                    at=entry.at,
-                    chat_id=entry.chat_id,
-                    group=entry.group,
-                    sender=entry.sender,
-                    in_thread=entry.in_thread,
+                _found(
+                    message_id,
+                    entry,
                     snippet=summaries.snippet(message_id),
-                    position=entry.position,
                     summary=wrote.summary,
                     logs=self._logs(message_id, wrote),
                     investigating=self._investigate(message_id, entry, wrote),

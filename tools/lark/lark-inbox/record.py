@@ -7,11 +7,14 @@ It holds ids, times and names, never message text, and an entry leaves seven day
 from __future__ import annotations
 
 import importlib
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from shed.registry import load_tool_module
+
+PRIVATE_CHAT = "Private chat"
+"""What an alert and the tracked list show in place of a group's name for private messages."""
 
 State = Literal["announced", "before", "listed", "left-out", "refused", "summarising", "unreadable"]
 """A mention alert was posted (announced), it was there before alerts began (before), it is in the default
@@ -37,6 +40,16 @@ class Entry(BaseModel):
     direct: bool = False
     """Whether it is the first of one person's private messages, which its alert stands for, and not a
     mention."""
+    from_bot: bool = False
+    """Whether a bot sent it, kept while its summary is written."""
+
+    @model_validator(mode="after")
+    def _private_by_its_label(self) -> Self:
+        # Until 2026-12-21 a private alert that went through a summary was saved without the flag; its
+        # label still says what it is.
+        if self.group == PRIVATE_CHAT:
+            self.direct = True
+        return self
 
 
 class Record(BaseModel):

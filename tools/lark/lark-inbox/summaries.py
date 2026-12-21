@@ -107,11 +107,25 @@ ISSUES_ONE = (
     "them, in one or two short sentences with times; the one word none when nothing went wrong or you read "
     "no logs"
 )
-INVESTIGATE_ONE = (
-    "when what is asked of the owner can only be answered by looking into code, logs, data or history, and "
-    "these messages and any logs you read do not settle it: one short question saying what to find out, at "
-    "most 100 characters; otherwise the one word none"
+ASKED_ONE = (
+    "what these messages ask of the owner, judged in whatever language they are written, using the messages "
+    "before them only to explain it; one of three words: question when they ask the owner something or ask "
+    "them for something (an answer, a decision, an action, a file); investigate when they ask the owner to "
+    "look into, check, investigate, debug or find out something; none when they only tell, announce, thank, "
+    "greet, confirm or acknowledge"
 )
+INVESTIGATE_ONE = (
+    "only when ASKED is investigate and these messages and any logs you read do not settle it: one short "
+    "question saying what to find out, at most 100 characters; otherwise the one word none"
+)
+REPLY_ONE = (
+    "only when ASKED is question or investigate: the message the owner could send back in that "
+    "conversation; otherwise the one word none"
+)
+LABELS = ("question", "investigate", "none")
+"""The words a session may give for what the messages ask of the owner; any other reads as none."""
+REPLIED_TO = ("question", "investigate")
+"""The labels that keep a drafted reply; investigate alone starts an investigation."""
 TO_FIND_OUT = (
     "The owner was mentioned in a Lark group. This is a reading of what the mention asks of them, not "
     "the owner's own words:"
@@ -146,7 +160,7 @@ HOW_LOGS = (
 )
 ON_LOGS = "Base it on what the logs show."
 _REPLY = re.compile(r"(?mi)^\s*REPLY:\s*")
-_PART = re.compile(r"(?mi)^\s*(SUMMARY|LOGS|ISSUES|INVESTIGATE):\s*")
+_PART = re.compile(r"(?mi)^\s*(SUMMARY|LOGS|ISSUES|ASKED|INVESTIGATE):\s*")
 _READ = re.compile(r"\b(qat|uat|prod)\s+([\w.:-]{1,64})", re.IGNORECASE)
 _SUMMARY = re.compile(r"(?i)^\s*SUMMARY:\s*")
 
@@ -163,7 +177,7 @@ class Extras:
     skill: str = ""
     """The shed's skill for reading a proposal's logs; empty when it cannot be read."""
     investigate: bool = False
-    """Whether a session says what, if anything, needs looking into before the owner can answer."""
+    """Whether a session says what, if anything, the messages ask the owner to look into."""
 
     @property
     def logs(self) -> bool:
@@ -235,15 +249,13 @@ def _asked(extras: Extras) -> list[str]:
     if extras.logs:
         lines += [f"LOGS: <{LOGS_ONE}>", f"ISSUES: <{ISSUES_ONE}>"]
         rules += [f"{WHEN_LOGS}{BY_LOGS_SKILL if extras.skill else BY_LOGS_INPUTS} {HOW_LOGS}", ""]
+    if extras.reply or extras.investigate:
+        lines.append(f"ASKED: <{ASKED_ONE}>")
     if extras.investigate:
         lines.append(f"INVESTIGATE: <{INVESTIGATE_ONE}>")
     if not extras.reply:
         return [*lines, "", *rules, OTHERS_WROTE]
-    lines += [
-        "REPLY: <the message the owner could send back in that conversation; when nothing is asked of them, "
-        "a short acknowledgement>",
-        "",
-    ]
+    lines += [f"REPLY: <{REPLY_ONE}>", ""]
     how = BY_SKILL if extras.rules else BY_RULE
     if not extras.logs:
         return [*lines, f"{how} {ESTABLISHED}"]
@@ -368,9 +380,16 @@ def _parts(head: str) -> dict[str, str]:
     return parts
 
 
+def _label(text: str) -> str:
+    """What the session judged the messages to ask, by the first word it wrote, its marks and quotes aside."""
+    word = (text.split() or [""])[0].strip(".,;:!*_`'\"<>").lower()
+    return word if word in LABELS else "none"
+
+
 def collect(message_id: str) -> Written:
     """What the session wrote once it has ended: the summary, whose logs it read and what was wrong in
-    them on one line each, and the reply by line."""
+    them on one line each, and the reply by line. The reply and the investigation are kept only when what
+    the session judged the messages to ask allows them."""
     got = sessions().answer(home(message_id))
     if not got.ok:
         return Written(why=got.why)
@@ -378,10 +397,13 @@ def collect(message_id: str) -> Written:
     parts = _parts(head)
     read = _READ.search(parts.get("logs", ""))
     rule = load_tool_module("error-trace")
+    label = _label(parts.get("asked", ""))
+    investigate = _unless_none(parts.get("investigate", "")) if label == "investigate" else ""
+    reply = tail[0] if tail and label in REPLIED_TO else ""
     return Written(
         summary=str(rule.safe(" ".join(parts["summary"].split()), WIDTH)),
         read=(read[1].lower(), read[2]) if read else None,
         issues=str(rule.safe(" ".join(_unless_none(parts.get("issues", "")).split()), ISSUES_WIDTH)),
-        investigate=str(rule.safe(" ".join(_unless_none(parts.get("investigate", "")).split()), ASKED_WIDTH)),
-        reply=_kept(_unless_none(tail[0]).splitlines() if tail else [], REPLY_WIDTH),
+        investigate=str(rule.safe(" ".join(investigate.split()), ASKED_WIDTH)),
+        reply=_kept(_unless_none(reply).splitlines(), REPLY_WIDTH),
     )

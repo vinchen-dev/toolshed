@@ -23,6 +23,7 @@ login, session, sign_in, SEND_LIST = inbox.login, inbox.session, inbox.sign_in, 
 NOW, MINUTE, HOUR, DAY = inbox.NOW, inbox.MINUTE, inbox.HOUR, inbox.DAY
 OPS_LINK = inbox.OPS_LINK
 CHAT_LINK = "https://applink.larksuite.com/client/chat/open?openChatId=oc_private"
+DM_LINK = "https://applink.larksuite.com/client/chat/open?openChatId=oc_dm"
 
 
 def at(clock: str, day: str = "2025-12-08") -> int:

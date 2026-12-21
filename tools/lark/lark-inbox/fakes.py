@@ -16,6 +16,7 @@ import pytest
 from shed import ToolContext, ToolError
 from shed.registry import load_tool_module
 
+from . import summaries
 from .tool import TOOL
 
 login = load_tool_module("lark-login")
@@ -298,3 +299,73 @@ def snippets(world: World) -> list[str]:
 
 def searched(world: World) -> list[tuple[str, Any]]:
     return [(path, body) for method, path, body in world.lark.calls if method == "POST"]
+
+
+def dev_reply(monkeypatch: pytest.MonkeyPatch, folder: Path, text: str) -> None:
+    """The dev-reply skill installed in `folder` with this text, as the one place a summary looks for it."""
+    skill = folder / "dev-reply" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(summaries, "SKILL_PLACES", (str(skill),))
+
+
+def earlier(
+    message_id: str, words: str, at: int, sender: str = "ou_colleague", **more: Any
+) -> dict[str, Any]:
+    """A message in the group that mentions nobody, as one of those said before a mention."""
+    return mention(message_id, words, at=at, sender=sender, mentions=[], **more)
+
+
+def mentioned(world: World, flags: dict[str, Any] | None = None, **more: Any) -> Any:
+    """Alerts began, then a colleague mentioned the owner after two other messages; its session started."""
+    begun(world)
+    world.lark.history["oc_ops"] = [
+        earlier("om_h1", "the payout job failed twice", NOW + 10),
+        earlier("om_h2", "restarting it now", NOW + 20, sender="ou_stranger"),
+    ]
+    world.lark.add(mention("om_1", at=NOW + 30, **more))
+    world.run(notify=True, summary=True, **(flags or {}))
+    return world.runner.started[-1] if world.runner.started else None
+
+
+def later(world: World, minutes: int = 1, **flags: Any) -> tuple[Any, str]:
+    """The scheduled job's next run."""
+    world.now += minutes * MINUTE
+    return world.run(notify=True, summary=True, **flags)
+
+
+def texts(world: World) -> list[list[str]]:
+    return [text.splitlines() for _, _, text in world.bot.sent()]
+
+
+def cards(world: World) -> list[dict[str, Any]]:
+    """The cards the personal bot was asked to post."""
+    found = [json.loads(body["content"]) for body in world.bot.posts if body["msg_type"] == "interactive"]
+    return [
+        {"title": card["header"]["title"]["content"], "parts": card["body"]["elements"]} for card in found
+    ]
+
+
+ASKED_LINE = (
+    "ASKED: <what these messages ask of the owner, judged in whatever language they are written, using the "
+    "messages before them only to explain it; one of three words: question when they ask the owner "
+    "something or ask them for something (an answer, a decision, an action, a file); investigate when they "
+    "ask the owner to look into, check, investigate, debug or find out something; none when they only tell, "
+    "announce, thank, greet, confirm or acknowledge>"
+)
+FORM = [
+    "# What to write",
+    "",
+    "Answer in exactly this form, with nothing before or after it:",
+    "",
+    "SUMMARY: <one or two short sentences, at most 220 characters: what is being asked of the owner or told "
+    "to them. Use the messages before it only where they explain the mention, and leave out background that "
+    "does not bear on it. Put double asterisks around the one or two phrases that matter most, such as the "
+    "ask, a deadline or a name.>",
+    ASKED_LINE,
+    "REPLY: <only when ASKED is question or investigate: the message the owner could send back in that "
+    "conversation; otherwise the one word none>",
+    "",
+]
+"""The start of what a session is asked to write when replies are on: the form, a summary, what the
+messages ask and a reply."""

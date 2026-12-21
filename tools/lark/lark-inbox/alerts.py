@@ -84,11 +84,13 @@ class Found:
     logs: Logs | None = None
     """The log lines of the proposal the mention asked about, when the session read its logs."""
     investigating: str = ""
-    """What an investigation was started to find out, when the mention needs one."""
+    """What an investigation was started to find out, when the messages ask for one."""
     reply: str = ""
     """A draft of what the owner could answer, when one was asked for and written."""
     direct: bool = False
     """Whether it is a private message, or several in a row, and not a mention in a group."""
+    from_bot: bool = False
+    """Whether a bot sent it, so it gets a summary and never a reply or an investigation."""
 
     def _said(self) -> str:
         """The summary, when one was written, above the start of the message."""

@@ -52,7 +52,7 @@ def test_an_alerted_mention_becomes_one_ongoing_mention_with_where_who_when_its_
 
 
 PRIVATE = {"chat_id": "oc_dm", "group": "Private chat", "direct": True}
-DM_LINK = "https://applink.larksuite.com/client/chat/open?openChatId=oc_dm"
+DM_LINK = fakes.DM_LINK
 
 
 def test_an_alerted_run_of_private_messages_is_tracked_as_private_with_its_alert(world: Any) -> None:

@@ -1,7 +1,7 @@
 """Where tracked messages come from: the mentions and private messages lark-inbox announced, read from its
 record, and the threads the owner posted in where someone else posted after them; and how they are resolved,
 by the owner's Done reaction on the personal bot's message about one. Each changes the tracked list in place
-and returns keys."""
+and returns keys, except the fold of duplicate private items, which returns its note."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ REACTIONS_KEPT_S = 7 * records.DAY_S
 """A personal bot's message older than this is no longer read for a Done reaction."""
 DONE = "DONE"
 """The type Lark gives the Done reaction (✅)."""
+FOLDED = "Folded {n} private-message items tracked as mentions into {m}, one per person"
 
 
 def inbox(module: str) -> Any:
@@ -117,6 +118,36 @@ def mentions(record: records.Record, reader: Any, at: int) -> list[str]:
             record.items[key] = _tracked(entry, where, at)
             taken.append(key)
     return taken
+
+
+def _folded(same_chat: list[records.Item]) -> records.Item:
+    """One person's item from several: the newest message's sender, time, link and alert, tracked since the
+    earliest, ongoing when any was, else resolved as the latest resolved one was."""
+    newest = max(same_chat, key=lambda one: one.at)
+    ongoing = any(one.state == "ongoing" for one in same_chat)
+    last = max(same_chat, key=lambda one: one.resolved_at)
+    update = {"kind": "direct", "label": MESSAGED, "tracked_at": min(one.tracked_at for one in same_chat)}
+    if ongoing:
+        update |= {"state": "ongoing", "resolved_at": 0, "resolved_by": ""}
+    else:
+        update |= {"state": "resolved", "resolved_at": last.resolved_at, "resolved_by": last.resolved_by}
+    return newest.model_copy(update=update)
+
+
+def fold(record: records.Record) -> str:
+    """Fold the items of private messages that lark-inbox saved without their flag, which were tracked as
+    mentions, into one private item per person keyed by the 1:1 chat; the note saying so, or ''."""
+    private_chat = inbox("record").PRIVATE_CHAT
+    strays: dict[str, list[str]] = {}
+    for key, item in record.items.items():
+        if item.kind == "mention" and item.group == private_chat and item.chat_id:
+            strays.setdefault(item.chat_id, []).append(key)
+    for chat_id, keys in strays.items():
+        same_chat = [record.items.pop(key) for key in keys]
+        held = record.items.pop(chat_id, None)
+        record.items[chat_id] = _folded([*same_chat, *([held] if held else [])])
+    folded = sum(len(keys) for keys in strays.values())
+    return FOLDED.format(n=folded, m=len(strays)) if strays else ""
 
 
 @contextmanager

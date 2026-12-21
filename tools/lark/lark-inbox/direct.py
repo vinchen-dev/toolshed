@@ -13,8 +13,6 @@ from . import alerts, reading
 from . import record as records
 from .snippet import snippet
 
-CHAT = "Private chat"
-"""What an alert and the tracked list show in place of a group's name."""
 HISTORY = 50
 """How many of a chat's newest messages are read to find the owner's last one there."""
 BURST_MAX = 10
@@ -180,7 +178,7 @@ def alerts_for(
             message_id=first.message_id,
             at=first.at,
             chat_id=first.chat_id,
-            group=CHAT,
+            group=records.PRIVATE_CHAT,
             sender=names.sender(first),
             in_thread=False,
             snippet=shown(burst, width),

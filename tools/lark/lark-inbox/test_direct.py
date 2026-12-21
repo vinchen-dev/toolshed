@@ -172,7 +172,9 @@ def test_a_burst_that_needs_looking_into_is_handed_over_as_private_messages(worl
     requests = importlib.import_module(f"{load_tool_module('lark-requests').__package__}.record")
     requests.save(requests.Record(began=NOW))
     asked = "Why the payout job failed twice on 2025-12-06."
-    world.runner.answers = f"SUMMARY: Colleague asks about **the payout job**.\nINVESTIGATE: {asked}"
+    world.runner.answers = (
+        f"SUMMARY: Colleague asks about **the payout job**.\nASKED: investigate\nINVESTIGATE: {asked}"
+    )
     begun(world)
     world.lark.add_private(private("om_d1", "why did the payout job fail?", at=NOW + 10))
     world.run(notify=True, summary=True, investigate=True)
@@ -206,3 +208,79 @@ def test_an_unanswered_message_from_before_alerts_began_is_shown_in_the_next_ale
     world.now += MINUTE
     world.run(notify=True)
     assert len(world.bot.posts) == 1
+
+
+SUMMED = "SUMMARY: Colleague asks whether you are **free**."
+
+
+def test_a_summarised_private_alert_stays_private_so_the_chat_waits_for_the_owners_answer(world: Any) -> None:
+    world.runner.answers = SUMMED
+    begun(world)
+    world.lark.add_private(private("om_d1", "are you free?", at=NOW + 10))
+    result, _ = world.run(notify=True, summary=True, buzz=True)
+    assert records.load().entries["om_d1"].direct
+    assert [(one.group, one.sender) for one in result.mentions] == [("Private chat", "Colleague")]
+    world.now += MINUTE
+    world.lark.add_private(private("om_d2", "it is urgent", at=NOW + 70))
+    world.run(notify=True, summary=True, buzz=True)
+    assert states()["om_d2"] == ("left-out", direct.WAITING)
+    assert (len(world.bot.posts), len(world.bot.buzzes), len(world.runner.started)) == (1, 1, 1)
+    world.now += MINUTE
+    world.lark.add_private(
+        private("om_me", "what is it?", at=NOW + 130, sender="ou_owner"),
+        private("om_d3", "the payout job failed", at=NOW + 150),
+    )
+    world.run(notify=True, summary=True)
+    assert [title for _, title, _ in world.bot.sent()] == ["Colleague messaged you"] * 2
+    assert (len(world.runner.started), states()["om_d3"]) == (2, ("announced", ""))
+
+
+def test_private_messages_that_ask_nothing_get_no_suggested_reply(world: Any) -> None:
+    world.runner.answers = f"{SUMMED}\nASKED: none\nREPLY: Thanks!"
+    begun(world)
+    world.lark.add_private(private("om_d1", "the deploy is done", at=NOW + 10))
+    world.run(notify=True, summary=True, reply=True)
+    [(_, _, text)] = world.bot.sent()
+    assert text.splitlines()[1:3] == ["Summary: Colleague asks whether you are free.", "the deploy is done"]
+
+
+def test_a_summarised_private_alert_is_a_card_titled_message_from_that_person(world: Any) -> None:
+    world.runner.answers = SUMMED
+    begun(world)
+    world.lark.add_private(private("om_d1", "are you free?", at=NOW + 10))
+    world.run(notify=True, summary=True, card=True)
+    assert card(world)["title"] == "Message from Colleague"
+
+
+def saved_without_the_flag() -> None:
+    """A record as runs before the fix saved it: a private alert, and a group mention, both not private."""
+    records.save(records.Record(began=NOW - 20 * MINUTE))
+    said = {
+        "found_at": NOW - 10 * MINUTE,
+        "state": "announced",
+        "at": NOW - 10 * MINUTE,
+        "sender": "Colleague",
+    }
+    raw = json.loads(records.path().read_text())
+    raw["entries"] = {
+        "om_old": {**said, "chat_id": "oc_dm", "group": "Private chat", "direct": False},
+        "om_ops": {**said, "chat_id": "oc_ops", "group": "Ops", "direct": False},
+    }
+    records.path().write_text(json.dumps(raw))
+
+
+def test_a_private_alert_saved_without_the_flag_reads_as_private_and_is_saved_so(world: Any) -> None:
+    saved_without_the_flag()
+    loaded = records.load().entries
+    assert (loaded["om_old"].direct, loaded["om_ops"].direct) == (True, False)
+    world.run(notify=True)
+    raw = json.loads(records.path().read_text())["entries"]
+    assert (raw["om_old"]["direct"], raw["om_ops"]["direct"]) == (True, False)
+
+
+def test_while_a_repaired_private_alert_waits_a_new_message_in_that_chat_gets_none(world: Any) -> None:
+    saved_without_the_flag()
+    world.lark.add_private(private("om_d1", "hello again", at=NOW + 10))
+    world.run(notify=True, summary=True, buzz=True)
+    assert states()["om_d1"] == ("left-out", direct.WAITING)
+    assert (world.bot.posts, world.bot.buzzes, world.runner.started) == ([], [], [])

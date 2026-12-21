@@ -148,6 +148,9 @@ def _keep(params: Input, ctx: ToolContext, creds: dict[str, str]) -> Tracked:
         reader = reading.Reader(client, session.lark_client().LarkError)
         names = reading.Names(reader)
         tracked = sources.mentions(record, reader, at)
+        # Before the reactions are read, so a Done on the newest alert resolves the folded item at once.
+        folded = sources.fold(record)
+        notes += [folded] if folded else []
         records.save(record)
         with sources.noted(notes, "your own messages and their threads", "the search for your own messages"):
             tracked += sources.threads(record, reader, names, owner.open_id, at, notes)
